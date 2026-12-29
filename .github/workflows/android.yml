@@ -1,0 +1,34 @@
+name: Android app
+# The APK opens the hosted web app, so ordinary changes in web/ need no new APK.
+on:
+  push:
+    branches: [main]
+    paths: [package.json, capacitor.config.json, 'assets/**', .github/workflows/android.yml]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - uses: actions/setup-java@v6
+        with: { distribution: temurin, java-version: 21 }
+      - run: npm ci
+      - name: Point the app at this repo's web page
+        run: |
+          url="https://${GITHUB_REPOSITORY_OWNER,,}.github.io/${GITHUB_REPOSITORY#*/}/"
+          jq --arg url "$url" '.server = {url: $url}' capacitor.config.json > c.json && mv c.json capacitor.config.json
+      - run: npx cap add android
+      - run: npx capacitor-assets generate --android --iconBackgroundColor '#ffb627' --splashBackgroundColor '#101014'
+      - run: npx cap sync android
+      - run: cd android && ./gradlew assembleDebug --no-daemon
+      - run: cp android/app/build/outputs/apk/debug/app-debug.apk KidTunes.apk
+      - name: Publish the APK
+        run: |
+          gh release view android >/dev/null 2>&1 || gh release create android --title "KidTunes for Android" --notes "Download KidTunes.apk on your phone and open it."
+          gh release upload android KidTunes.apk --clobber
