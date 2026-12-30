@@ -49,7 +49,7 @@ input[type=range] { flex:1; min-width:0; accent-color:var(--accent); }
 
 .btn { display:inline-flex; align-items:center; justify-content:center; gap:6px; min-height:44px; padding:8px 20px; border-radius:22px; background:var(--accent); color:var(--on-accent); font-weight:700; white-space:nowrap; }
 .btn.ghost { background:none; color:var(--text); border:1px solid #6b6b7a; } .btn.danger { color:#ff9a8f; } .btn:disabled { opacity:.5; cursor:default; }
-input[type=search],input[type=password],textarea { width:100%; min-height:48px; padding:10px 14px; border-radius:8px; border:1px solid #6b6b7a; background:var(--panel); }
+input[type=search],input[type=password],input[type=email],textarea { width:100%; min-height:48px; padding:10px 14px; border-radius:8px; border:1px solid #6b6b7a; background:var(--panel); }
 input[type=checkbox] { width:22px; height:22px; accent-color:var(--accent); flex:none; }
 .empty { text-align:center; padding:48px 16px; } .empty p { color:var(--muted); }
 .bar { display:flex; justify-content:space-between; align-items:center; margin-bottom:16px; } .bar h1 { margin:0; }

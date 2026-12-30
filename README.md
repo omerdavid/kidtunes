@@ -10,6 +10,10 @@ One codebase (`web/`) serves both the web page and the Android app.
 Reinstalling: each APK build is signed with a new debug key, so uninstall the old app before
 installing a new APK. Copy the list first (Parents > Settings), because uninstalling erases it.
 
-The approved list, PIN and access code are stored only on the device. The YouTube API key and the
-families' code hashes are in Google Secret Manager, read by `server/` on Cloud Run. Never commit them.
+Three levels: the manager builds the main list (`#/manage`, needs the manager code), parents approve music
+from it, kids play what their parent approved. The main list is public to read and is stored in Google Cloud
+Storage. A parent's list, PIN and email stay on their device.
+
+`server/` runs on Cloud Run. The YouTube API key and the hash of the manager code are in Google Secret
+Manager. Never commit them. To set up or update the server, run `bash server/manage.sh` in Cloud Shell.
 Songs play in YouTube's official embedded player, which must stay visible while playing.

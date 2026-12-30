@@ -1,21 +1,8 @@
-// YouTube search through the KidTunes server. Only the parent area calls this file.
-import { SERVER } from './config.js';
-import { state } from './store.js';
+// YouTube search through the KidTunes server. Only the manager's screen can use it.
+import { call, managerCode } from './server.js';
 import { artistKey, isTopicOf, parseDuration, parseLink } from './util.js';
 
-async function request(path, code = state.accessCode) {
-  if (!SERVER) throw new Error('The KidTunes server is not set up yet.');
-  if (!code) throw new Error('Enter your access code in Settings first.');
-  let res;
-  try { res = await fetch(SERVER + path, { headers: { authorization: `Bearer ${code}` } }); }
-  catch { throw new Error('Cannot reach the KidTunes server. Check the internet connection and your content filter.'); }
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error?.message || `The server answered ${res.status}.`);
-  return data;
-}
-const api = (path, params) => request(`/youtube/${path}?${new URLSearchParams(params)}`);
-// Returns the family name, or fails when the code is not valid.
-export const checkCode = async code => (await request('/me', code)).name;
+const api = (path, params) => call(`/youtube/${path}?${new URLSearchParams(params)}`, { code: managerCode() });
 
 const artistName = s => s.replace(/ - Topic$/, '');
 const thumbOf = t => (t?.medium || t?.high || t?.default)?.url || '';
@@ -23,12 +10,13 @@ const thumbOf = t => (t?.medium || t?.high || t?.default)?.url || '';
 // Loads full details, dropping what cannot play here or is age restricted.
 async function details(ids) {
   if (!ids.length) return [];
-  const data = await api('videos', { part: 'snippet,contentDetails,status', id: ids.join(','), maxResults: 50 });
+  const data = await api('videos', { part: 'snippet,contentDetails,status,statistics', id: ids.join(','), maxResults: 50 });
   return data.items
     .filter(v => v.status.embeddable && v.contentDetails.contentRating?.ytRating !== 'ytAgeRestricted')
     .map(v => ({
       id: v.id, title: v.snippet.title, artist: artistName(v.snippet.channelTitle),
       artistId: v.snippet.channelId, thumb: thumbOf(v.snippet.thumbnails), dur: parseDuration(v.contentDetails.duration),
+      views: Number(v.statistics?.viewCount || 0), music: v.snippet.categoryId === '10',
       topic: / - Topic$/.test(v.snippet.channelTitle)
     }))
     .filter(t => t.dur > 0);
@@ -90,20 +78,24 @@ export async function artistAlbums(artist) {
 // Albums for one-click adding. Search also returns playlists made by other people, so only songs by
 // this artist are kept, and other people's playlists count only when nearly all of it is this artist.
 export async function wholeArtistAlbums(artist) {
-  const [own, found] = await Promise.all([albumsBy({ channelId: artist.id }), findAlbums(`${artist.name} album`)]);
+  const own = await albumsBy({ channelId: artist.id });
   const official = a => a.id.startsWith('OLAK5uy_');
-  const ordered = [...found.filter(official), ...own, ...found.filter(a => !official(a))];
-  const list = [...new Map(ordered.map(a => [a.id, a])).values()].slice(0, 30);
   const ownIds = new Set(own.map(a => a.id)), key = artistKey(artist.name);
   const byArtist = t => t.artistId === artist.id || artistKey(t.artist) === key || (t.topic && isTopicOf(t.artist, artist.name));
-  const loaded = await Promise.all(list.map(async album => {
+  const load = async list => (await Promise.all(list.map(async album => {
     const all = await wholeAlbum(album.id).catch(() => []), tracks = all.filter(byArtist);
     const trusted = official(album) || ownIds.has(album.id);
     const ok = trusted ? tracks.length > 1 : tracks.length > 2 && tracks.length >= all.length * 0.8;
     return ok && { album: { ...album, artistId: artist.id }, tracks };
-  }));
+  }))).filter(Boolean);
+  let loaded = await load(own.slice(0, 20));
+  // Searching costs one of the 100 daily searches, so do it only when the artist's channel has few albums.
+  if (loaded.length < 3) {
+    const found = (await findAlbums(`${artist.name} album`)).filter(a => !ownIds.has(a.id));
+    loaded = [...loaded, ...await load([...found.filter(official), ...found.filter(a => !official(a))])];
+  }
   const titles = new Set();
-  return loaded.filter(a => a && !titles.has(a.album.title.toLowerCase()) && titles.add(a.album.title.toLowerCase())).slice(0, 20);
+  return loaded.filter(a => !titles.has(a.album.title.toLowerCase()) && titles.add(a.album.title.toLowerCase())).slice(0, 20);
 }
 
 async function allPages(load, maxPages) {
@@ -119,8 +111,15 @@ async function allPages(load, maxPages) {
 }
 export const albumSongs = (id, pageToken = '') => playlist(id, pageToken);
 export const wholeAlbum = id => allPages(p => playlist(id, p), 4);
-// Each page here uses one of the 100 daily searches, so stop at the 100 most popular songs.
-export const wholeArtist = id => allPages(p => artistSongs(id, p), 2);
+export const wholeArtist = async id => (await artistSongs(id)).tracks.slice(0, 100);
 
-export const artistSongs = (channelId, pageToken = '') =>
-  videoSearch({ channelId, order: 'viewCount', pageToken });
+// The newest 300 uploads, most popular first. Reading a channel's uploads costs no searches; search is
+// the fallback for channels that hide them. Shorts and videos outside YouTube's Music category are left out.
+export async function artistSongs(channelId, pageToken = '') {
+  if (!pageToken) {
+    const uploads = await allPages(p => playlist(channelId.replace(/^UC/, 'UU'), p), 6).catch(() => []);
+    const tracks = uploads.filter(t => t.music && t.dur > 60).sort((a, b) => b.views - a.views);
+    if (tracks.length >= 5) return { tracks };
+  }
+  return videoSearch({ channelId, order: 'viewCount', pageToken });
+}

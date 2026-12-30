@@ -1,8 +1,10 @@
 import * as store from './store.js';
-import * as yt from './youtube.js';
+import * as server from './server.js';
+import * as youtube from './youtube.js';
+import * as catalog from './catalog.js';
 import * as pl from './player.js';
 import { clock, searchTracks } from './util.js';
-const { state } = store, { player } = pl;
+const { state, mine, main } = store, { player } = pl;
 
 /* ---------- helpers ---------- */
 const $ = s => document.querySelector(s);
@@ -75,29 +77,29 @@ let homeTab = 'all';
 function home() {
   const hour = new Date().getHours();
   const hello = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
-  if (!state.tracks.length) {
+  if (!mine.tracks.length) {
     return [h('h1', {}, hello), emptyNote('No music yet', 'Ask a parent to add songs you can listen to.',
       h('a', { className: 'btn', href: '#/parent' }, 'I am a parent'))];
   }
-  const recent = store.byIds(state.recent), newest = [...state.tracks].reverse().slice(0, 20);
-  const quick = (recent.length ? recent : state.tracks).slice(0, 6);
+  const recent = mine.byIds(state.recent), newest = [...mine.tracks].reverse().slice(0, 20);
+  const quick = (recent.length ? recent : mine.tracks).slice(0, 6);
   const names = { all: 'All', artists: 'Artists', songs: 'Songs', albums: 'Albums' };
   const top = [h('h1', {}, hello), h('div', { className: 'tabs' }, Object.entries(names).map(([k, label]) =>
     h('button', { 'aria-pressed': k === homeTab, onclick: () => { homeTab = k; render(); } }, label)))];
-  if (homeTab === 'artists') return [...top, grid(store.artists().map(artistCard))];
-  if (homeTab === 'songs') return [...top, rows(state.tracks)];
+  if (homeTab === 'artists') return [...top, grid(mine.artists().map(artistCard))];
+  if (homeTab === 'songs') return [...top, rows(mine.tracks)];
   if (homeTab === 'albums') {
-    const list = store.albums();
+    const list = mine.albums();
     return [...top, list.length ? grid(list.map(albumCard)) : emptyNote('No albums yet', 'Ask a parent to add an album.')];
   }
   return [
     ...top,
     h('div', { className: 'quick' }, quick.map((t, i) =>
       h('button', { onclick: () => pl.play(quick, i) }, img(t.thumb), text('b', t.title)))),
-    shelf('Artists', store.artists().map(artistCard)),
-    shelf('Albums', store.albums().map(albumCard)),
+    shelf('Artists', mine.artists().map(artistCard)),
+    shelf('Albums', mine.albums().map(albumCard)),
     shelf('Newly added', newest.map(songCard)),
-    h('section', {}, h('h2', {}, 'All songs'), rows(state.tracks))
+    h('section', {}, h('h2', {}, 'All songs'), rows(mine.tracks))
   ];
 }
 
@@ -105,10 +107,10 @@ let kidQuery = '';
 function search() {
   const out = h('div');
   const update = () => {
-    const found = searchTracks(state.tracks, kidQuery);
-    const names = new Set(searchTracks(store.artists().map(a => ({ ...a, title: '', artist: a.name })), kidQuery).map(a => a.id));
-    const records = kidQuery.trim() ? searchTracks(store.albums(), kidQuery) : store.albums();
-    const people = store.artists().filter(a => !kidQuery.trim() || names.has(a.id));
+    const found = searchTracks(mine.tracks, kidQuery);
+    const names = new Set(searchTracks(mine.artists().map(a => ({ ...a, title: '', artist: a.name })), kidQuery).map(a => a.id));
+    const records = kidQuery.trim() ? searchTracks(mine.albums(), kidQuery) : mine.albums();
+    const people = mine.artists().filter(a => !kidQuery.trim() || names.has(a.id));
     out.replaceChildren(...[
       shelf('Artists', people.map(artistCard)),
       shelf('Albums', records.map(albumCard)),
@@ -124,13 +126,13 @@ function search() {
 }
 
 function library() {
-  const liked = store.byIds(state.liked);
+  const liked = mine.byIds(state.liked);
   return [h('h1', {}, 'Liked songs'),
     liked.length ? rows(liked) : emptyNote('No liked songs yet', 'Tap the heart on a song to keep it here.')];
 }
 
 function album(id) {
-  const a = store.albums().find(x => x.id === decodeURIComponent(id || ''));
+  const a = mine.albums().find(x => x.id === decodeURIComponent(id || ''));
   if (!a) return [emptyNote('Album not found', 'This album is not in your music.', h('a', { className: 'btn', href: '#/home' }, 'Go home'))];
   return [h('header', { className: 'hero' }, img(a.thumb, 'square'), h('div', {}, text('h1', a.title), text('p', `${a.artist} · ${songs(a.tracks.length)}`, 'muted'),
     h('button', { className: 'btn', onclick: () => pl.play(a.tracks) }, icon('play'), 'Play'))), rows(a.tracks)];
@@ -152,10 +154,10 @@ const noMatch = () => h('p', { className: 'muted' }, 'No songs match.');
 
 let artistView = {};
 function artist(id) {
-  const a = store.artists().find(x => x.id === id);
+  const a = mine.artists().find(x => x.id === id);
   if (!a) return [emptyNote('Artist not found', 'This artist is not in your music.', h('a', { className: 'btn', href: '#/home' }, 'Go home'))];
   if (artistView.id !== id) artistView = { id, album: null, query: '' };
-  const records = store.albumsOf(a);
+  const records = mine.albumsOf(a);
   const record = records.find(x => x.id === artistView.album);
   const list = record ? record.tracks : a.tracks;
   const visible = () => artistView.query.trim() ? searchTracks(list, artistView.query) : list;
@@ -169,21 +171,31 @@ function artist(id) {
       h('button', { className: 'btn', onclick: () => visible().length && pl.play(visible()) }, icon('play'), 'Play'))),
     records.length
       ? slider(records.map(x => tile(x.thumb, x.title, songs(x.tracks.length), x === record, () => choose(x.id))))
-      : h('section', {}, h('h2', {}, 'Albums'), h('p', { className: 'muted' }, 'No albums yet. A parent can add them in Parents > Approved > Find albums.')),
+      : h('section', {}, h('h2', {}, 'Albums'), h('p', { className: 'muted' }, 'No albums yet. A parent can add them in Parents > Add music.')),
     listHead(record?.title, () => choose(null)),
     filterBox(artistView.query, e => { artistView.query = e.target.value; update(); }), box];
 }
 
-/* ---------- parent area ---------- */
+/* ---------- parent and manager screens ----------
+   Both use the same design. A desk says where music is searched and which list it is added to. */
+const parentDesk = { src: catalog, list: mine, hint: 'Search the music list', none: 'Kids can only find and play what you approve here.' };
+const managerDesk = { src: youtube, list: main, hint: 'Search YouTube or paste a link', none: 'Parents can only choose from the music you add here.' };
+let desk = null;
+function sitAt(next) {
+  if (desk !== next) { results = null; parentQuery = ''; tab = 'add'; if (player.preview) pl.stop(); }
+  desk = next;
+}
+const refresh = list => { if (desk?.list === list) render(); };
+
 let picking = false; // the file chooser also hides the page
 let unlocked = false, tab = 'add', results = null, mode = 'artists', parentQuery = '';
 function lock() {
-  unlocked = false; results = null; parentQuery = '';
-  if (player.preview) pl.stop();
+  unlocked = false; sitAt(null); store.forgetEmail();
 }
 
 function pinScreen() {
   const isNew = !state.pin;
+  const email = isNew && h('input', { type: 'email', autocomplete: 'email', placeholder: 'Your email', 'aria-label': 'Your email', required: true });
   const input = h('input', { type: 'password', inputMode: 'numeric', autocomplete: 'off', placeholder: 'PIN', 'aria-label': 'PIN', maxLength: 12 });
   const again = isNew && h('input', { type: 'password', inputMode: 'numeric', autocomplete: 'off', placeholder: 'PIN again', 'aria-label': 'PIN again', maxLength: 12 });
   const error = h('p', { className: 'error', role: 'alert' });
@@ -191,23 +203,24 @@ function pinScreen() {
     e.preventDefault(); error.textContent = '';
     try {
       if (isNew) {
-        if (!/^\d{4,12}$/.test(input.value)) throw new Error('Use 4 to 12 digits.');
+        if (!/^\d{6,12}$/.test(input.value)) throw new Error('Use 6 to 12 digits.');
         if (input.value !== again.value) throw new Error('The two PINs are different.');
-        await store.setPin(input.value);
-        tab = 'settings';
+        await store.setPin(input.value, email.value.trim());
+        tab = 'add';
       } else if (!(await store.checkPin(input.value))) { input.value = ''; throw new Error('Wrong PIN.'); }
       unlocked = true; render();
     } catch (err) { error.textContent = err.message; }
   };
   return [h('form', { className: 'pin', onsubmit: submit }, icon('lock'),
     h('h1', {}, isNew ? 'Choose a parent PIN' : 'Parents only'),
-    h('p', { className: 'muted' }, isNew ? 'You need it to add or remove music. Keep it secret from the kids.' : 'Enter your PIN to manage the music.'),
-    input, again, error, h('button', { className: 'btn' }, isNew ? 'Save PIN' : 'Unlock'))];
+    h('p', { className: 'muted' }, isNew ? 'One PIN for this device. You need it to add or remove music, so keep it secret from the kids. Your email and PIN are stored protected, only on this device.' : 'Enter your PIN to manage the music.'),
+    email, input, again, error, h('button', { className: 'btn' }, isNew ? 'Save PIN' : 'Unlock'))];
 }
 
 function parent() {
   if (!unlocked) return pinScreen();
-  const tabs = { add: 'Add music', approved: `Approved (${state.tracks.length})`, settings: 'Settings' };
+  sitAt(parentDesk);
+  const tabs = { add: 'Add music', approved: `Approved (${mine.tracks.length})`, settings: 'Settings' };
   return [
     h('header', { className: 'bar' }, h('h1', {}, 'Parents'),
       h('button', { className: 'btn ghost', onclick: () => { lock(); location.hash = '#/home'; } }, 'Lock')),
@@ -217,102 +230,152 @@ function parent() {
   ];
 }
 
+// Reached only by its address (#/manage). Without the code it shows nothing, and the server refuses every change.
+let opened = false;
+function manage() {
+  if (!opened) return managerSignIn();
+  sitAt(managerDesk);
+  const tabs = { add: 'Add music', approved: `Main list (${main.tracks.length})` };
+  const own = [...state.tracks, ...state.parked].filter(t => !main.has(t.id));
+  return [
+    h('header', { className: 'bar' }, h('h1', {}, 'Main list'), h('button', { className: 'btn ghost', onclick: () => {
+      if (server.unsaved() && !confirm('Some changes are not saved yet. Leave anyway?')) return;
+      server.signOut(); opened = false; sitAt(null); location.hash = '#/home';
+    } }, 'Sign out')),
+    h('p', { className: 'muted', id: 'saving', role: 'status' }, savingNote),
+    own.length ? h('button', { className: 'btn ghost', onclick: () => {
+      const albums = state.albums.map(a => ({ ...a }));
+      main.add(own); own.forEach(t => main.setPicture({ id: t.artistId, thumb: state.artists[t.artistId] }));
+      for (const a of albums) { const tracks = main.byIds(a.trackIds); if (tracks.length && !main.hasAlbum(a.id)) main.addAlbum(a, tracks); }
+      store.followMain(); toast(`${songs(own.length)} added to the main list`); render();
+    } }, `Add this device's ${songs(own.length)}`) : null,
+    h('div', { className: 'tabs' }, Object.entries(tabs).map(([k, label]) =>
+      h('button', { 'aria-pressed': k === tab, onclick: () => { tab = k; render(); } }, label))),
+    ...(tab === 'add' ? addTab() : approvedTab())
+  ];
+}
+let savingNote = '';
+server.onSaving((note, failed) => {
+  savingNote = note;
+  const el = $('#saving'); if (el) el.textContent = note;
+  if (failed) toast(note);
+});
+window.addEventListener('beforeunload', e => { if (server.unsaved()) e.preventDefault(); });
+
+function managerSignIn() {
+  const code = h('input', { type: 'password', name: 'password', autocomplete: 'current-password', placeholder: 'Manager code', 'aria-label': 'Manager code' });
+  const error = h('p', { className: 'error', role: 'alert' });
+  const enter = async value => { await server.signIn(value); opened = true; store.followMain(); render(); };
+  const saved = server.managerCode();
+  if (saved) enter(saved).catch(e => { server.signOut(); error.textContent = e.message; });
+  return [h('form', { className: 'pin', onsubmit: e => {
+    e.preventDefault(); error.textContent = '';
+    enter(code.value.trim()).catch(err => { error.textContent = err.message; });
+  } }, icon('lock'), h('h1', {}, 'Manager'), h('p', { className: 'muted' }, 'Enter the manager code to edit the main list.'),
+    // Lets the browser offer to remember the code.
+    h('input', { type: 'text', name: 'username', autocomplete: 'username', value: 'KidTunes manager', hidden: true }),
+    code, error, h('button', { className: 'btn' }, 'Open'))];
+}
+
 async function busy(button, job) {
   button.disabled = true;
   try { await job(); } catch (e) { toast(e.message); } finally { button.disabled = false; }
 }
 
 function addTab() {
-  if (!state.accessCode) {
-    return [emptyNote('Enter your access code first', 'You need a KidTunes access code to search for music.',
-      h('button', { className: 'btn', onclick: () => { tab = 'settings'; render(); } }, 'Open Settings'))];
-  }
   const go = h('button', { className: 'btn' }, 'Search');
-  const run = e => {
-    e.preventDefault();
-    const q = parentQuery.trim();
-    if (!q) return;
-    busy(go, async () => {
-      if (mode === 'albums') results = { albums: await yt.findAlbums(q) };
-      else if (mode === 'artists' && !/^https?:/.test(q)) results = { artists: await yt.findArtists(q) };
-      else results = songResults(await yt.findSongs(q), page => yt.findSongs(q, page));
-      if (unlocked) render();
-    });
-  };
+  const { src, list, hint, none } = desk;
+  const find = q => busy(go, async () => {
+    const found = mode === 'albums' ? { albums: await src.findAlbums(q) }
+      : mode === 'artists' && !/^https?:/.test(q) ? { artists: await src.findArtists(q) }
+      : songResults(await src.findSongs(q), page => src.findSongs(q, page));
+    if (desk?.list === list) { results = found; render(); }
+  });
+  const run = e => { e.preventDefault(); const q = parentQuery.trim(); if (q || src === catalog) find(q); };
+  // Parents see the whole main list right away, because reading it is free.
+  if (!results && src === catalog && main.tracks.length) find(parentQuery.trim());
   return [
     h('form', { className: 'find', onsubmit: run },
-      h('input', { type: 'search', dir: 'auto', value: parentQuery, 'aria-label': 'Search YouTube', placeholder: 'Search YouTube or paste a link',
+      h('input', { type: 'search', dir: 'auto', value: parentQuery, 'aria-label': hint, placeholder: hint,
         oninput: e => { parentQuery = e.target.value; } }), go),
     h('div', { className: 'tabs small' }, [['artists', 'Artists'], ['albums', 'Albums'], ['songs', 'Songs']].map(([m, label]) =>
       h('button', { 'aria-pressed': m === mode, onclick: () => { mode = m; results = null; render(); } }, label))),
     results?.back && h('button', { className: 'btn ghost', onclick: () => { results = results.back; render(); } }, icon('back'), 'Back to results'),
-    results?.artists ? artistResults() : results?.albums && !results.tracks ? albumResults(results.albums) : results ? pickList() : h('p', { className: 'muted' }, 'Kids can only find and play what you approve here.')
+    results?.artists ? artistResults() : results?.albums && !results.tracks ? albumResults(results.albums) : results ? pickList() : h('p', { className: 'muted' }, src === catalog && !main.tracks.length ? (server.mainLoaded ? 'The music list is still empty.' : 'The music list could not be loaded. Check the internet connection.') : none)
   ];
 }
 
 const songResults = (page, more, extra = {}) => ({ ...page, more, ...extra, picked: new Set(), query: '' });
 
 const albumCount = n => `${n} ${n === 1 ? 'album' : 'albums'}`;
-const saveAlbums = list => list.reduce((n, x) => n + store.approveAlbum(x.album, x.tracks), 0);
+const saveAlbums = (list, found) => found.reduce((n, x) => n + list.addAlbum(x.album, x.tracks), 0);
 // For artists approved earlier.
 const findAlbumsFor = (a, button) => busy(button, async () => {
+  const { src, list } = desk;
   button.textContent = 'Finding…';
   try {
-    const found = await yt.wholeArtistAlbums(a);
+    const found = await src.wholeArtistAlbums(a);
     if (!found.length) throw new Error(`No albums found for ${a.name}. Search under Add music > Albums, or paste an album link.`);
-    const added = saveAlbums(found);
+    const added = saveAlbums(list, found);
     toast(`${a.name}: ${albumCount(found.length)}, ${songs(added)} added`);
-  } finally { if (unlocked) render(); }
+  } finally { refresh(list); }
 });
 
 // One click: approve everything by an artist, or a whole album.
 const addArtist = (a, button) => busy(button, async () => {
+  const { src, list } = desk;
   button.textContent = 'Adding…';
   try {
     let problem = '';
-    const [tracks, albums] = await Promise.all([yt.wholeArtist(a.id),
-      yt.wholeArtistAlbums(a).catch(e => { problem = ` Albums failed: ${e.message}`; return []; })]);
+    const [tracks, albums] = await Promise.all([src.wholeArtist(a.id),
+      src.wholeArtistAlbums(a).catch(e => { problem = ` Albums failed: ${e.message}`; return []; })]);
     if (!tracks.length && !albums.length) throw new Error(problem || 'No playable songs found for this artist. Try adding an album.');
-    state.artists[a.id] = a.thumb;
-    const added = store.approve(tracks) + saveAlbums(albums);
-    store.markArtist(a.id);
+    list.setPicture(a);
+    const added = list.add(tracks) + saveAlbums(list, albums);
+    list.markArtist(a.id);
     toast(`${a.name}: ${songs(added)} added, ${albumCount(albums.length)}.${problem}`);
-  } finally { if (unlocked) render(); }
+  } finally { refresh(list); }
 });
 const addAlbum = (a, button) => busy(button, async () => {
+  const { src, list } = desk;
   button.textContent = 'Adding…';
   try {
-    const tracks = await yt.wholeAlbum(a.id);
+    const tracks = await src.wholeAlbum(a.id);
     if (!tracks.length) throw new Error('No playable songs found in this album.');
-    store.approveAlbum(a, tracks);
+    list.addAlbum(a, tracks);
     toast(`${a.title}: ${songs(tracks.length)} approved`);
-  } finally { if (unlocked) render(); }
+  } finally { refresh(list); }
 });
 const openArtist = (a, button) => busy(button, async () => {
+  const { src, list } = desk;
   const back = results;
-  const [page, albums] = await Promise.all([yt.artistSongs(a.id), yt.artistAlbums(a).catch(() => [])]);
-  results = songResults(page, p => yt.artistSongs(a.id, p), { from: a, albums, back, pages: {} });
-  if (unlocked) { render(); scrollTo(0, 0); }
+  const [page, albums] = await Promise.all([src.artistSongs(a.id), src.artistAlbums(a).catch(() => [])]);
+  if (desk?.list !== list) return;
+  results = songResults(page, p => src.artistSongs(a.id, p), { from: a, albums, back, pages: {} });
+  render(); scrollTo(0, 0);
 });
 const openAlbum = (a, button) => busy(button, async () => {
+  const { src, list } = desk;
   const back = results;
-  results = songResults(await yt.albumSongs(a.id), p => yt.albumSongs(a.id, p), { album: a, back });
-  if (unlocked) { render(); scrollTo(0, 0); }
+  const page = await src.albumSongs(a.id);
+  if (desk?.list !== list) return;
+  results = songResults(page, p => src.albumSongs(a.id, p), { album: a, back });
+  render(); scrollTo(0, 0);
 });
 // Inside an artist: show one album's songs under the slider, or all songs again.
 async function chooseAlbum(a) {
-  const current = results;
+  const current = results, { src } = desk;
   try {
-    if (a) current.pages[a.id] ||= songResults(await yt.albumSongs(a.id), p => yt.albumSongs(a.id, p), { album: a });
+    if (a) current.pages[a.id] ||= songResults(await src.albumSongs(a.id), p => src.albumSongs(a.id, p), { album: a });
     current.selected = a?.id;
-    if (unlocked && results === current) { render(); const list = $('.song-scroll'); if (list) list.scrollTop = 0; }
+    if (results === current) { render(); const list = $('.song-scroll'); if (list) list.scrollTop = 0; }
   } catch (e) { toast(e.message); }
 }
-const albumAddButton = a => store.hasAlbum(a.id)
+const albumAddButton = a => desk.list.hasAlbum(a.id)
   ? h('button', { className: 'btn ghost', disabled: true }, 'Added')
   : h('button', { className: 'btn', 'aria-label': `Add album ${a.title}`, onclick: e => addAlbum(a, e.currentTarget) }, 'Add album');
 const artistAddButton = a => {
-  const has = store.hasArtist(a.id);
+  const has = desk.list.hasArtist(a.id);
   return h('button', { className: has ? 'btn ghost' : 'btn', 'aria-label': `${has ? 'Update' : 'Add artist'} ${a.name}`,
     title: has ? 'Look for new songs and albums' : 'Add this artist with their songs and albums', onclick: e => addArtist(a, e.currentTarget) }, has ? 'Update' : 'Add artist');
 };
@@ -328,32 +391,32 @@ function albumResults(list) {
 function artistResults() {
   if (!results.artists.length) return h('p', { className: 'muted' }, 'No artists found.');
   return h('ul', { className: 'rows' }, results.artists.map(a => {
-    const n = state.tracks.filter(t => t.artistId === a.id).length;
+    const n = desk.list.tracks.filter(t => t.artistId === a.id).length;
     return h('li', { className: 'row' },
       h('button', { className: 'row-main', onclick: e => openArtist(a, e.currentTarget) }, img(a.thumb, 'round'),
-        h('span', { className: 'names' }, text('b', a.name), h('small', {}, store.hasArtist(a.id) ? `Added · ${songs(n)}` : n ? `${songs(n)} approved` : 'Tap to see songs and albums'))),
+        h('span', { className: 'names' }, text('b', a.name), h('small', {}, desk.list.hasArtist(a.id) ? `Added · ${songs(n)}` : n ? `${songs(n)} approved` : 'Tap to see songs and albums'))),
       artistAddButton(a));
   }));
 }
 
 function pickList() {
-  const { from } = results;
+  const { from } = results, { list: target } = desk;
   const view = results.pages?.[results.selected] || results;
   const { picked, album: record } = view;
   const head = [];
   if (from) {
     head.push(h('header', { className: 'bar' }, text('h2', from.name), artistAddButton(from)));
-    if (results.albums.length) head.push(slider(results.albums.map(a => tile(a.thumb, a.title, store.hasAlbum(a.id) ? 'Added' : `${a.by ? `${a.by} · ` : ''}${songs(a.count)}`, a === record, () => chooseAlbum(a)))));
+    if (results.albums.length) head.push(slider(results.albums.map(a => tile(a.thumb, a.title, desk.list.hasAlbum(a.id) ? 'Added' : `${a.by ? `${a.by} · ` : ''}${songs(a.count)}`, a === record, () => chooseAlbum(a)))));
   }
   if (record || from) head.push(listHead(record?.title, from && (() => chooseAlbum(null)), record && albumAddButton(from ? { ...record, artistId: from.id } : record)));
   if (!view.tracks.length) return h('div', {}, head, h('p', { className: 'muted' }, 'No playable songs found. Try a different search or paste a link.'));
 
   const visible = () => view.query.trim() ? searchTracks(view.tracks, view.query) : view.tracks;
-  const open = () => visible().filter(t => !store.isApproved(t.id));
+  const open = () => visible().filter(t => !target.has(t.id));
   const allPicked = () => open().length > 0 && open().every(t => picked.has(t.id));
   const approveBtn = h('button', { className: 'btn', onclick: () => {
-    if (from) state.artists[from.id] = from.thumb;
-    const n = store.approve(view.tracks.filter(t => picked.has(t.id)));
+    if (from) target.setPicture(from);
+    const n = target.add(view.tracks.filter(t => picked.has(t.id)));
     picked.clear(); toast(`${songs(n)} approved`); render();
   } });
   // Works on the songs shown, so searching first and then selecting picks only the matches.
@@ -367,7 +430,7 @@ function pickList() {
     allBtn.textContent = allPicked() ? 'Clear all' : 'Select all'; allBtn.disabled = !open().length;
   };
   const pickRow = t => {
-    const done = store.isApproved(t.id);
+    const done = target.has(t.id);
     return h('li', { className: 'row' },
       h('label', { className: 'row-main' },
         h('input', { type: 'checkbox', checked: done || picked.has(t.id), disabled: done,
@@ -380,7 +443,7 @@ function pickList() {
     const page = await view.more(view.next);
     const seen = new Set(view.tracks.map(t => t.id));
     view.tracks.push(...page.tracks.filter(t => !seen.has(t.id))); view.next = page.next;
-    if (unlocked) render();
+    refresh(target);
   }) }, 'Load more');
   const update = () => {
     const list = visible();
@@ -393,16 +456,17 @@ function pickList() {
 }
 
 function approvedTab() {
-  const remove = ids => { store.unapprove(ids); pl.dropFromQueue(ids); render(); };
-  const list = store.artists();
-  if (!list.length) return [h('p', { className: 'muted' }, 'Nothing approved yet. Add songs from the first tab.')];
-  const records = store.albums();
+  const { list: target, src } = desk;
+  const remove = ids => { target.remove(ids); pl.dropFromQueue(target === main ? store.followMain() : ids); render(); };
+  const list = target.artists();
+  if (!list.length) return [h('p', { className: 'muted' }, 'Nothing here yet. Add songs from the first tab.')];
+  const records = target.albums();
   return [records.length && h('h2', {}, 'Albums'), ...records.map(a => h('div', { className: 'row' }, img(a.thumb),
     h('span', { className: 'names' }, text('b', a.title), text('small', `${a.artist} · ${songs(a.tracks.length)}`)),
     h('button', { className: 'btn ghost danger', onclick: () => {
       if (confirm(`Remove ${a.title} and its ${songs(a.tracks.length)}?`)) remove(a.trackIds);
     } }, 'Remove'))), h('h2', {}, 'Artists'), ...list.map(a => h('details', {}, h('summary', {}, text('b', a.name), ` · ${songs(a.tracks.length)}`),
-    h('button', { className: 'btn ghost', onclick: e => findAlbumsFor(a, e.currentTarget) }, 'Find albums'), ' ',
+    src === youtube ? h('button', { className: 'btn ghost', onclick: e => findAlbumsFor(a, e.currentTarget) }, 'Find albums') : null, ' ',
     h('button', { className: 'btn ghost danger', onclick: () => {
       if (confirm(`Remove all songs by ${a.name}?`)) remove(a.tracks.map(t => t.id));
     } }, 'Remove artist'),
@@ -412,7 +476,7 @@ function approvedTab() {
 }
 
 function settingsTab() {
-  const key = h('input', { type: 'password', autocomplete: 'off', value: state.accessCode, placeholder: 'XXXX-XXXX-XXXX-XXXX-XXXX', 'aria-label': 'Access code' });
+  const email = h('input', { type: 'email', autocomplete: 'email', placeholder: 'Your email', 'aria-label': 'Parent email', required: true, value: store.parentEmail });
   const pin = h('input', { type: 'password', inputMode: 'numeric', autocomplete: 'off', placeholder: 'New PIN', 'aria-label': 'New PIN', maxLength: 12 });
   const file = h('input', { type: 'file', accept: '.json,application/json', hidden: true, onchange: async () => {
     try { toast(`${songs(store.importList(await file.files[0].text()))} added`); render(); }
@@ -420,16 +484,8 @@ function settingsTab() {
   } });
   const paste = h('textarea', { rows: 3, placeholder: 'Or paste a copied list here', 'aria-label': 'Paste a list' });
   return [
-    h('form', { className: 'setting', onsubmit: e => {
-      e.preventDefault();
-      busy(e.submitter, async () => {
-        const code = key.value.trim(), name = await yt.checkCode(code);
-        state.accessCode = code; store.save(); toast(`Connected: ${name}`); if (unlocked) render();
-      });
-    } },
-      h('h2', {}, 'Access code'), h('p', { className: 'muted' }, 'You get it from the person who runs KidTunes. It lets parents search for music.'), key, h('button', { className: 'btn' }, 'Save code')),
     h('div', { className: 'setting' }, h('h2', {}, 'Move the list to another device'),
-      h('p', { className: 'muted' }, 'Each device keeps its own list. Copy it here and paste it there. The PIN and access code are not included.'),
+      h('p', { className: 'muted' }, 'Each device keeps its own list. Copy it here and paste it there. The PIN is not included. Only songs from the KidTunes music list can be added.'),
       h('div', { className: 'actions' },
         h('button', { className: 'btn ghost', onclick: () => navigator.clipboard.writeText(store.exportList()).then(() => toast('List copied'), () => toast('Copying was blocked')) }, 'Copy list'),
         h('button', { className: 'btn ghost', onclick: () => { picking = true; file.click(); } }, 'Import file'), file),
@@ -437,21 +493,24 @@ function settingsTab() {
         try { toast(`${songs(store.importList(paste.value))} added`); render(); }
         catch (e) { toast(e instanceof SyntaxError ? 'That is not a copied list.' : e.message); }
       } }, 'Add pasted list')),
+    h('form', { className: 'setting', onsubmit: async e => { e.preventDefault(); await store.setEmail(email.value.trim()); toast('Email saved'); } },
+      h('h2', {}, 'Parent email'), h('p', { className: 'muted' }, 'Stored encrypted, only on this device.'), email, h('button', { className: 'btn' }, 'Save email')),
     h('form', { className: 'setting', onsubmit: async e => {
       e.preventDefault();
-      if (!/^\d{4,12}$/.test(pin.value)) return toast('Use 4 to 12 digits.');
-      await store.setPin(pin.value); pin.value = ''; toast('PIN changed');
+      if (!/^\d{6,12}$/.test(pin.value)) return toast('Use 6 to 12 digits.');
+      await store.setPin(pin.value, store.parentEmail); pin.value = ''; toast('PIN changed');
     } }, h('h2', {}, 'Change PIN'), pin, h('button', { className: 'btn' }, 'Change PIN'))
   ];
 }
 
 /* ---------- navigation ---------- */
-const routes = { home, search, library, artist, album, parent };
+const routes = { home, search, library, artist, album, parent, manage };
 let shown = '';
 function render() {
   const [name = 'home', arg] = location.hash.replace(/^#\//, '').split('/');
   const page = routes[name] ? name : 'home';
   if (page !== 'parent' && unlocked) lock();
+  if (page !== 'parent' && page !== 'manage') sitAt(null);
   const focusId = location.hash;
   const top = shown === focusId ? scrollY : 0;
   const kept = shown === focusId ? [...document.querySelectorAll('[data-keep]')].map(el => [el.dataset.keep, el.scrollLeft, el.scrollTop]) : [];
@@ -500,5 +559,20 @@ setInterval(() => {
   bar.max = p.total || 1; bar.value = p.at; at.textContent = clock(p.at); total.textContent = clock(p.total);
 }, 500);
 
+// Follow the manager's list: at start, and when the app is opened again later.
+let checkedAt = 0;
+async function follow() {
+  if (location.hash === '#/manage' || Date.now() - checkedAt < 600000) return;
+  try {
+    await server.loadMain();
+    checkedAt = Date.now();
+    pl.dropFromQueue(store.followMain());
+    render();
+  } catch { /* offline: keep playing what is already approved */ }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) follow(); });
+window.addEventListener('hashchange', follow);
+
 render();
+follow();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

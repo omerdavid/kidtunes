@@ -1,51 +1,68 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createServer, hashCode } from '../server/app.js';
+import { cleanList, createServer, hashCode, newCode } from '../server/app.js';
 
-async function setup(t, reply = () => Response.json({ items: [] }), extra = {}) {
-  const calls = [];
-  let list = [{ name: 'Cohen', hash: hashCode('AAAA-BBBB'), searchesPerDay: 2 }, { name: 'Levi', hash: hashCode('CCCC') }];
+const song = (id, extra) => ({ id: id.padEnd(11, '_'), title: 'T', artist: 'A', artistId: 'UC1', thumb: 'https://i.ytimg.com/x.jpg', dur: 5, ...extra });
+export function memory() {
+  let file = null;
+  return {
+    read: async () => file && { ...file },
+    write: async (text, version) => (version === (file?.version ?? '0') ? (file = { text, version: String(Number(version) + 1) }).version : null)
+  };
+}
+async function setup(t, reply = () => Response.json({ items: [] })) {
+  const calls = [], code = newCode();
   const srv = createServer({
-    key: 'SECRETKEY', families: async () => list, origins: ['https://app.example'],
-    fetchImpl: async (url, opts) => { calls.push({ url: String(url), opts }); return reply(); }, ...extra
+    key: 'SECRETKEY', managerHash: hashCode(code), origins: ['https://app.example'], storage: memory(),
+    fetchImpl: async (url, opts) => { calls.push({ url: String(url), opts }); return reply(); }
   });
   await new Promise(r => srv.listen(0, r));
   t.after(() => srv.close());
-  const get = async (path, code = 'aaaa bbbb', init = {}) => {
-    const res = await fetch(`http://localhost:${srv.address().port}${path}`, { headers: { authorization: `Bearer ${code}`, origin: 'https://app.example' }, ...init });
+  const get = async (path, { as = code, ...init } = {}) => {
+    const res = await fetch(`http://localhost:${srv.address().port}${path}`, { ...init, headers: { origin: 'https://app.example', ...(as && { authorization: `Bearer ${as}` }), ...init.headers } });
     return { status: res.status, headers: res.headers, text: await res.text() };
   };
-  return { calls, get, revoke: () => { list = []; } };
+  const put = (list, version, as) => get('/list', { as, method: 'PUT', body: typeof list === 'string' ? list : JSON.stringify(list), headers: { 'x-version': version } });
+  return { calls, get, put };
 }
 
-test('only valid codes get in, and removing a code takes effect', async t => {
-  const { get, calls, revoke } = await setup(t);
-  assert.equal((await get('/me')).text, '{"name":"Cohen"}');
-  assert.equal((await get('/youtube/search?q=x', 'WRONG')).status, 401);
-  assert.equal((await get('/youtube/search?q=x', '', { headers: {} })).status, 401);
-  revoke();
-  assert.equal((await get('/me')).status, 401);
+test('without the manager code only the main list can be read', async t => {
+  const { get, put, calls } = await setup(t);
+  for (const as of ['', 'WRONG']) {
+    assert.equal((await get('/list', { as })).status, 200);
+    assert.equal((await get('/manage', { as })).status, 401);
+    assert.equal((await get('/youtube/search?q=x', { as })).status, 401);
+    assert.equal((await put({ tracks: [song('a')], albums: [] }, '0', as || 'x')).status, 401);
+  }
+  assert.equal(JSON.parse((await get('/list')).text).tracks.length, 0);
   assert.equal(calls.length, 0);
 });
-test('strict safe search is forced and unknown calls or parameters never reach YouTube', async t => {
+test('the manager changes the list, and an outdated window cannot overwrite it', async t => {
+  const { get, put } = await setup(t);
+  assert.equal((await put({ tracks: [song('a')], albums: [] }, '0')).status, 200);
+  assert.equal(JSON.parse((await get('/list', { as: '' })).text).tracks.length, 1);
+  assert.equal((await put({ tracks: [], albums: [] }, '0')).status, 409);
+  assert.equal((await put('not json', '1')).status, 400);
+  assert.equal((await put({ nothing: 1 }, '1')).status, 400);
+  const { version, list } = JSON.parse((await get('/manage')).text);
+  assert.deepEqual([version, list.tracks.length], ['1', 1]);
+});
+test('unexpected data is dropped from the list', () => {
+  const out = cleanList({ tracks: [song('a', { evil: 1, thumb: 'javascript:x' }), song('bad id!!')], albums: [{ id: 'P', title: 'x', trackIds: ['a__________', 'zzz'] }, { id: 'Q', title: 'y', trackIds: ['zzz'] }], artists: { UC1: 'http://x' }, extra: 1 });
+  assert.deepEqual(Object.keys(out), ['tracks', 'albums', 'artists', 'whole']);
+  assert.deepEqual([out.tracks.length, out.tracks[0].thumb, out.tracks[0].evil], [1, '', undefined]);
+  assert.deepEqual(out.albums.map(a => a.trackIds), [['a__________']]);
+  assert.deepEqual(out.artists, {});
+});
+test('strict safe search is forced, repeats are free, unknown calls never reach YouTube', async t => {
   const { get, calls } = await setup(t);
-  await get('/youtube/search?q=x&safeSearch=none&key=other&forMine=true');
+  for (let i = 0; i < 2; i++) await get('/youtube/search?q=x&safeSearch=none&key=other&forMine=true');
+  assert.equal(calls.length, 1);
   assert.match(calls[0].url, /safeSearch=strict/);
   assert.doesNotMatch(calls[0].url, /none|key=|forMine|SECRETKEY/);
-  assert.equal(calls[0].opts.headers['X-Goog-Api-Key'], 'SECRETKEY');
   for (const p of ['/youtube/captions', '/youtube/constructor', '/youtube/../x', '/youtube/']) assert.equal((await get(p)).status, 404);
-  assert.equal((await get('/youtube/search?q=x', 'CCCC', { method: 'POST', headers: {} })).status, 405);
+  assert.equal((await get('/youtube/search?q=y', { method: 'POST' })).status, 404);
   assert.equal(calls.length, 1);
-});
-test('each family has its own daily limit, and repeated searches are free', async t => {
-  let time = Date.parse('2026-12-30T12:00:00Z');
-  const { get, calls } = await setup(t, undefined, { now: () => time });
-  for (const q of ['a', 'a', 'b', 'a']) assert.equal((await get(`/youtube/search?q=${q}`)).status, 200);
-  assert.equal(calls.length, 2);
-  assert.equal((await get('/youtube/search?q=c')).status, 429);
-  assert.equal((await get('/youtube/search?q=c', 'CCCC')).status, 200);
-  time += 24 * 60 * 60 * 1000;
-  assert.equal((await get('/youtube/search?q=d')).status, 200);
 });
 test('YouTube errors are explained without leaking details', async t => {
   const { get } = await setup(t, () => Response.json({ error: { message: 'SECRETKEY detail', errors: [{ reason: 'quotaExceeded' }] } }, { status: 403 }));
@@ -53,8 +70,7 @@ test('YouTube errors are explained without leaking details', async t => {
   assert.equal(res.status, 429);
   assert.doesNotMatch(res.text, /SECRETKEY|detail/);
 });
-test('only the KidTunes page may call it from a browser', async t => {
+test('other websites get no access', async t => {
   const { get } = await setup(t);
-  assert.equal((await get('/me')).headers.get('access-control-allow-origin'), 'https://app.example');
-  assert.equal((await get('/me', '', { headers: { origin: 'https://evil.example' } })).headers.get('access-control-allow-origin'), null);
+  assert.equal((await get('/list', { headers: { origin: 'https://evil.example' } })).headers.get('access-control-allow-origin'), null);
 });

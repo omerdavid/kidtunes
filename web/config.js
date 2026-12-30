@@ -1,3 +1,2 @@
 // Public address of the KidTunes server. Not a secret.
-const LIVE = '';
-export const SERVER = location.hostname === 'localhost' ? 'http://localhost:8080' : LIVE;
+export const SERVER = 'https://kidtunes-5no76fxabq-zf.a.run.app';
