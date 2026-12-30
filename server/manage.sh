@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Run in Google Cloud Shell to create everything and put the server online. Safe to repeat:
+# Run in Google Cloud Shell once, to prepare Google and let GitHub deploy. Safe to repeat.
+# It does not deploy: .github/workflows/server.yml does.
 #   bash server/manage.sh
-# To replace a lost manager code:
+# To replace a lost manager code, then run the Server workflow on GitHub:
 #   bash server/manage.sh new-code
 set -euo pipefail
 cd "$(dirname "$0")"
 PROJECT=${PROJECT:-kidtunes-519312}
 REGION=${REGION:-me-west1}
-ORIGINS=${ORIGINS:-https://omerdavid.github.io,http://localhost:5173}
 SERVER_SA="kidtunes-server@$PROJECT.iam.gserviceaccount.com"
 BUCKET=${BUCKET:-$PROJECT-main-list}
 DEPLOY_SA="kidtunes-deployer@$PROJECT.iam.gserviceaccount.com"
@@ -83,14 +83,6 @@ setup() {
   retry gcloud storage buckets add-iam-policy-binding "gs://$BUCKET" --member="serviceAccount:$SERVER_SA" \
     --role=roles/storage.objectUser >/dev/null
 
-  say "Putting the server online (a few minutes)"
-  gcloud run deploy kidtunes --source . --region "$REGION" --allow-unauthenticated \
-    --service-account "$SERVER_SA" --build-service-account "projects/$PROJECT/serviceAccounts/$BUILD_SA" \
-    --max-instances 1 --memory 256Mi \
-    --set-env-vars "^@^ALLOWED_ORIGINS=$ORIGINS@BUCKET=$BUCKET" \
-    --set-secrets "YOUTUBE_API_KEY=youtube-api-key:latest,MANAGER_HASH=manager-hash:latest"
-  say "Server address (not a secret):"
-  gcloud run services describe kidtunes --region "$REGION" --format="value(status.url)"
   trust_github
   if [ -n "${CODE:-}" ]; then
     say "Your manager code. Save it now, it cannot be shown again. Never share it:"

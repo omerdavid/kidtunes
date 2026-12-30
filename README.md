@@ -15,5 +15,6 @@ from it, kids play what their parent approved. The main list is public to read a
 Storage. A parent's list, PIN and email stay on their device.
 
 `server/` runs on Cloud Run. The YouTube API key and the hash of the manager code are in Google Secret
-Manager. Never commit them. To set up or update the server, run `bash server/manage.sh` in Cloud Shell.
+Manager. Never commit them. GitHub deploys the server when `server/` changes on `main`.
+`server/manage.sh` prepared the Google project once and is not needed for deployments.
 Songs play in YouTube's official embedded player, which must stay visible while playing.
