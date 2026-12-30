@@ -20,13 +20,13 @@ function h(tag, props = {}, ...kids) {
 const PATHS = {
   home: 'M12 3 3 10.5V21h6v-6h6v6h6V10.5z',
   search: 'M10 3a7 7 0 1 0 4.3 12.5l5.1 5.1 1.4-1.4-5.1-5.1A7 7 0 0 0 10 3zm0 2a5 5 0 1 1 0 10 5 5 0 0 1 0-10z',
-  library: 'M4 4h2v16H4zM9 4h2v16H9zM14.2 4.6l1.9-.6 4.7 15.3-1.9.6z',
   lock: 'M12 2a5 5 0 0 0-5 5v3H5v11h14V10h-2V7a5 5 0 0 0-5-5zm-3 8V7a3 3 0 0 1 6 0v3z',
   play: 'M7 4v16l13-8z', pause: 'M6 4h4v16H6zM14 4h4v16h-4z',
   next: 'M5 4v16l11-8zM17 4h2v16h-2z', prev: 'M19 4v16L8 12zM5 4h2v16H5z',
   shuffle: 'M17 3l4 4-4 4V8h-2.2L7 18H3v-2h3l7.8-10H17zM3 6h4l2.2 2.8L8 10.4 6 8H3zm14 7 4 4-4 4v-3h-3.2l-2.2-2.8 1.3-1.6L14.8 16H17z',
   repeat: 'M7 7h10v3l4-4-4-4v3H5v7h2zM17 17H7v-3l-4 4 4 4v-3h12v-7h-2z',
   heart: 'M12 21 3.6 12.6a5.4 5.4 0 0 1 7.6-7.6l.8.8.8-.8a5.4 5.4 0 0 1 7.6 7.6z',
+  forward: 'M9 4l8 8-8 8-1.5-1.5L14 12 7.5 5.5z',
   back: 'M15 4 7 12l8 8 1.5-1.5L10 12l6.5-6.5z'
 };
 function icon(name) {
@@ -45,7 +45,7 @@ let toastTimer;
 function toast(message) {
   const t = $('#toast');
   t.textContent = message; t.classList.add('show');
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 3500);
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), Math.max(3500, message.length * 70));
 }
 window.addEventListener('player-error', e => toast(e.detail));
 
@@ -63,11 +63,15 @@ const songCard = (t, i, list) => h('button', { className: 'card', onclick: () =>
   img(t.thumb), text('b', t.title), text('small', t.artist));
 const artistCard = a => h('a', { className: 'card round', href: `#/artist/${a.id}` },
   img(a.thumb), text('b', a.name), h('small', {}, songs(a.tracks.length)));
+const albumCard = a => h('a', { className: 'card', href: `#/album/${encodeURIComponent(a.id)}` },
+  img(a.thumb), text('b', a.title), text('small', a.artist));
+const grid = items => h('div', { className: 'grid' }, items);
 const songs = n => `${n} ${n === 1 ? 'song' : 'songs'}`;
 const shelf = (title, items) => items.length ? h('section', {}, h('h2', {}, title), h('div', { className: 'shelf' }, items)) : null;
 const emptyNote = (title, body, link) => h('div', { className: 'empty' }, h('h2', {}, title), h('p', {}, body), link);
 
 /* ---------- kids' screens: these read only the approved list ---------- */
+let homeTab = 'all';
 function home() {
   const hour = new Date().getHours();
   const hello = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
@@ -77,11 +81,21 @@ function home() {
   }
   const recent = store.byIds(state.recent), newest = [...state.tracks].reverse().slice(0, 20);
   const quick = (recent.length ? recent : state.tracks).slice(0, 6);
+  const names = { all: 'All', artists: 'Artists', songs: 'Songs', albums: 'Albums' };
+  const top = [h('h1', {}, hello), h('div', { className: 'tabs' }, Object.entries(names).map(([k, label]) =>
+    h('button', { 'aria-pressed': k === homeTab, onclick: () => { homeTab = k; render(); } }, label)))];
+  if (homeTab === 'artists') return [...top, grid(store.artists().map(artistCard))];
+  if (homeTab === 'songs') return [...top, rows(state.tracks)];
+  if (homeTab === 'albums') {
+    const list = store.albums();
+    return [...top, list.length ? grid(list.map(albumCard)) : emptyNote('No albums yet', 'Ask a parent to add an album.')];
+  }
   return [
-    h('h1', {}, hello),
+    ...top,
     h('div', { className: 'quick' }, quick.map((t, i) =>
       h('button', { onclick: () => pl.play(quick, i) }, img(t.thumb), text('b', t.title)))),
     shelf('Artists', store.artists().map(artistCard)),
+    shelf('Albums', store.albums().map(albumCard)),
     shelf('Newly added', newest.map(songCard)),
     h('section', {}, h('h2', {}, 'All songs'), rows(state.tracks))
   ];
@@ -93,15 +107,17 @@ function search() {
   const update = () => {
     const found = searchTracks(state.tracks, kidQuery);
     const names = new Set(searchTracks(store.artists().map(a => ({ ...a, title: '', artist: a.name })), kidQuery).map(a => a.id));
+    const records = kidQuery.trim() ? searchTracks(store.albums(), kidQuery) : store.albums();
     const people = store.artists().filter(a => !kidQuery.trim() || names.has(a.id));
     out.replaceChildren(...[
       shelf('Artists', people.map(artistCard)),
+      shelf('Albums', records.map(albumCard)),
       found.length ? h('section', {}, h('h2', {}, 'Songs'), rows(found)) : null,
-      kidQuery.trim() && !found.length && !people.length
+      kidQuery.trim() && !found.length && !people.length && !records.length
         ? emptyNote('Not in your music', 'Ask a parent if they can add it.') : null
     ].filter(Boolean));
   };
-  const box = h('input', { type: 'search', placeholder: 'Artists or songs', 'aria-label': 'Search your music', value: kidQuery, dir: 'auto',
+  const box = h('input', { type: 'search', placeholder: 'Artists, songs or albums', 'aria-label': 'Search your music', value: kidQuery, dir: 'auto',
     oninput: e => { kidQuery = e.target.value; update(); } });
   update();
   return [h('h1', {}, 'Search'), box, out];
@@ -109,22 +125,58 @@ function search() {
 
 function library() {
   const liked = store.byIds(state.liked);
-  return [h('h1', {}, 'Your Library'),
-    h('section', {}, h('h2', {}, 'Liked songs'),
-      liked.length ? rows(liked) : h('p', { className: 'muted' }, 'Tap the heart on a song to keep it here.')),
-    shelf('Artists', store.artists().map(artistCard))];
+  return [h('h1', {}, 'Liked songs'),
+    liked.length ? rows(liked) : emptyNote('No liked songs yet', 'Tap the heart on a song to keep it here.')];
 }
 
+function album(id) {
+  const a = store.albums().find(x => x.id === decodeURIComponent(id || ''));
+  if (!a) return [emptyNote('Album not found', 'This album is not in your music.', h('a', { className: 'btn', href: '#/home' }, 'Go home'))];
+  return [h('header', { className: 'hero' }, img(a.thumb, 'square'), h('div', {}, text('h1', a.title), text('p', `${a.artist} · ${songs(a.tracks.length)}`, 'muted'),
+    h('button', { className: 'btn', onclick: () => pl.play(a.tracks) }, icon('play'), 'Play'))), rows(a.tracks)];
+}
+
+// Slider of albums. Choosing one shows its songs in the list below.
+const tile = (thumb, title, note, selected, onclick) => h('button', { className: 'card', 'aria-pressed': selected, onclick },
+  img(thumb), text('b', title), text('small', note));
+function slider(tiles) {
+  const strip = h('div', { className: 'shelf slider', 'data-keep': 'slider' }, tiles);
+  const slide = way => strip.scrollBy({ left: way * strip.clientWidth * 0.8, behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' });
+  return h('section', {}, h('header', { className: 'bar' }, h('h2', {}, 'Albums'), h('div', { className: 'arrows' },
+    iconBtn('back', 'Slide albums left', () => slide(-1)), iconBtn('forward', 'Slide albums right', () => slide(1)))), strip);
+}
+const listHead = (title, onAll, extra) => h('header', { className: 'bar' }, text('h2', title || 'All songs'), h('div', { className: 'actions' },
+  title && onAll && h('button', { className: 'btn ghost', onclick: onAll }, 'All songs'), extra));
+const filterBox = (value, oninput) => h('input', { type: 'search', dir: 'auto', value, placeholder: 'Search these songs', 'aria-label': 'Search these songs', oninput });
+const noMatch = () => h('p', { className: 'muted' }, 'No songs match.');
+
+let artistView = {};
 function artist(id) {
   const a = store.artists().find(x => x.id === id);
   if (!a) return [emptyNote('Artist not found', 'This artist is not in your music.', h('a', { className: 'btn', href: '#/home' }, 'Go home'))];
-  return [h('header', { className: 'hero' }, img(a.thumb), h('div', {}, text('h1', a.name), h('p', { className: 'muted' }, songs(a.tracks.length)),
-    h('button', { className: 'btn', onclick: () => pl.play(a.tracks) }, icon('play'), 'Play'))), rows(a.tracks)];
+  if (artistView.id !== id) artistView = { id, album: null, query: '' };
+  const records = store.albumsOf(a);
+  const record = records.find(x => x.id === artistView.album);
+  const list = record ? record.tracks : a.tracks;
+  const visible = () => artistView.query.trim() ? searchTracks(list, artistView.query) : list;
+  const box = h('div', { className: 'song-scroll', 'data-keep': 'songs' });
+  const update = () => box.replaceChildren(visible().length ? rows(visible()) : noMatch());
+  update();
+  const choose = album => { artistView.album = album; artistView.query = ''; render(); $('.song-scroll').scrollTop = 0; };
+  return [
+    h('header', { className: 'hero' }, img(a.thumb), h('div', {}, text('h1', a.name),
+      h('p', { className: 'muted' }, songs(a.tracks.length)),
+      h('button', { className: 'btn', onclick: () => visible().length && pl.play(visible()) }, icon('play'), 'Play'))),
+    records.length
+      ? slider(records.map(x => tile(x.thumb, x.title, songs(x.tracks.length), x === record, () => choose(x.id))))
+      : h('section', {}, h('h2', {}, 'Albums'), h('p', { className: 'muted' }, 'No albums yet. A parent can add them in Parents > Approved > Find albums.')),
+    listHead(record?.title, () => choose(null)),
+    filterBox(artistView.query, e => { artistView.query = e.target.value; update(); }), box];
 }
 
 /* ---------- parent area ---------- */
 let picking = false; // the file chooser also hides the page
-let unlocked = false, tab = 'add', results = null, mode = 'songs', parentQuery = '';
+let unlocked = false, tab = 'add', results = null, mode = 'artists', parentQuery = '';
 function lock() {
   unlocked = false; results = null; parentQuery = '';
   if (player.preview) pl.stop();
@@ -181,7 +233,8 @@ function addTab() {
     const q = parentQuery.trim();
     if (!q) return;
     busy(go, async () => {
-      if (mode === 'artists' && !/^https?:/.test(q)) results = { artists: await yt.findArtists(q) };
+      if (mode === 'albums') results = { albums: await yt.findAlbums(q) };
+      else if (mode === 'artists' && !/^https?:/.test(q)) results = { artists: await yt.findArtists(q) };
       else results = songResults(await yt.findSongs(q), page => yt.findSongs(q, page));
       if (unlocked) render();
     });
@@ -190,71 +243,172 @@ function addTab() {
     h('form', { className: 'find', onsubmit: run },
       h('input', { type: 'search', dir: 'auto', value: parentQuery, 'aria-label': 'Search YouTube', placeholder: 'Search YouTube or paste a link',
         oninput: e => { parentQuery = e.target.value; } }), go),
-    h('div', { className: 'tabs small' }, ['songs', 'artists'].map(m =>
-      h('button', { 'aria-pressed': m === mode, onclick: () => { mode = m; results = null; render(); } }, m === 'songs' ? 'Songs' : 'Artists'))),
-    results?.artists ? artistResults() : results ? pickList() : h('p', { className: 'muted' }, 'Kids can only find and play what you approve here.')
+    h('div', { className: 'tabs small' }, [['artists', 'Artists'], ['albums', 'Albums'], ['songs', 'Songs']].map(([m, label]) =>
+      h('button', { 'aria-pressed': m === mode, onclick: () => { mode = m; results = null; render(); } }, label))),
+    results?.back && h('button', { className: 'btn ghost', onclick: () => { results = results.back; render(); } }, icon('back'), 'Back to results'),
+    results?.artists ? artistResults() : results?.albums && !results.tracks ? albumResults(results.albums) : results ? pickList() : h('p', { className: 'muted' }, 'Kids can only find and play what you approve here.')
   ];
 }
 
-const songResults = (page, more, from) => ({ ...page, more, from, picked: new Set() });
+const songResults = (page, more, extra = {}) => ({ ...page, more, ...extra, picked: new Set(), query: '' });
+
+const albumCount = n => `${n} ${n === 1 ? 'album' : 'albums'}`;
+const saveAlbums = list => list.reduce((n, x) => n + store.approveAlbum(x.album, x.tracks), 0);
+// For artists approved earlier.
+const findAlbumsFor = (a, button) => busy(button, async () => {
+  button.textContent = 'Finding…';
+  try {
+    const found = await yt.wholeArtistAlbums(a);
+    if (!found.length) throw new Error(`No albums found for ${a.name}. Search under Add music > Albums, or paste an album link.`);
+    const added = saveAlbums(found);
+    toast(`${a.name}: ${albumCount(found.length)}, ${songs(added)} added`);
+  } finally { if (unlocked) render(); }
+});
+
+// One click: approve everything by an artist, or a whole album.
+const addArtist = (a, button) => busy(button, async () => {
+  button.textContent = 'Adding…';
+  try {
+    let problem = '';
+    const [tracks, albums] = await Promise.all([yt.wholeArtist(a.id),
+      yt.wholeArtistAlbums(a).catch(e => { problem = ` Albums failed: ${e.message}`; return []; })]);
+    if (!tracks.length && !albums.length) throw new Error(problem || 'No playable songs found for this artist. Try adding an album.');
+    state.artists[a.id] = a.thumb;
+    const added = store.approve(tracks) + saveAlbums(albums);
+    store.markArtist(a.id);
+    toast(`${a.name}: ${songs(added)} added, ${albumCount(albums.length)}.${problem}`);
+  } finally { if (unlocked) render(); }
+});
+const addAlbum = (a, button) => busy(button, async () => {
+  button.textContent = 'Adding…';
+  try {
+    const tracks = await yt.wholeAlbum(a.id);
+    if (!tracks.length) throw new Error('No playable songs found in this album.');
+    store.approveAlbum(a, tracks);
+    toast(`${a.title}: ${songs(tracks.length)} approved`);
+  } finally { if (unlocked) render(); }
+});
+const openArtist = (a, button) => busy(button, async () => {
+  const back = results;
+  const [page, albums] = await Promise.all([yt.artistSongs(a.id), yt.artistAlbums(a).catch(() => [])]);
+  results = songResults(page, p => yt.artistSongs(a.id, p), { from: a, albums, back, pages: {} });
+  if (unlocked) { render(); scrollTo(0, 0); }
+});
+const openAlbum = (a, button) => busy(button, async () => {
+  const back = results;
+  results = songResults(await yt.albumSongs(a.id), p => yt.albumSongs(a.id, p), { album: a, back });
+  if (unlocked) { render(); scrollTo(0, 0); }
+});
+// Inside an artist: show one album's songs under the slider, or all songs again.
+async function chooseAlbum(a) {
+  const current = results;
+  try {
+    if (a) current.pages[a.id] ||= songResults(await yt.albumSongs(a.id), p => yt.albumSongs(a.id, p), { album: a });
+    current.selected = a?.id;
+    if (unlocked && results === current) { render(); const list = $('.song-scroll'); if (list) list.scrollTop = 0; }
+  } catch (e) { toast(e.message); }
+}
+const albumAddButton = a => store.hasAlbum(a.id)
+  ? h('button', { className: 'btn ghost', disabled: true }, 'Added')
+  : h('button', { className: 'btn', 'aria-label': `Add album ${a.title}`, onclick: e => addAlbum(a, e.currentTarget) }, 'Add album');
+const artistAddButton = a => {
+  const has = store.hasArtist(a.id);
+  return h('button', { className: has ? 'btn ghost' : 'btn', 'aria-label': `${has ? 'Update' : 'Add artist'} ${a.name}`,
+    title: has ? 'Look for new songs and albums' : 'Add this artist with their songs and albums', onclick: e => addArtist(a, e.currentTarget) }, has ? 'Update' : 'Add artist');
+};
+
+function albumResults(list) {
+  if (!list.length) return h('p', { className: 'muted' }, 'No albums found. You can also paste an album link from YouTube Music.');
+  return h('ul', { className: 'rows' }, list.map(a => h('li', { className: 'row' },
+    h('button', { className: 'row-main', onclick: e => openAlbum(a, e.currentTarget) }, img(a.thumb),
+      h('span', { className: 'names' }, text('b', a.title), text('small', `${a.by ? `${a.by} · ` : ''}${songs(a.count)}`))),
+    albumAddButton(a))));
+}
 
 function artistResults() {
   if (!results.artists.length) return h('p', { className: 'muted' }, 'No artists found.');
-  return h('ul', { className: 'rows' }, results.artists.map(a => h('li', { className: 'row' },
-    img(a.thumb, 'round'), h('span', { className: 'names' }, text('b', a.name)),
-    h('button', { className: 'btn ghost', onclick: e => busy(e.currentTarget, async () => {
-      results = songResults(await yt.artistSongs(a.id), page => yt.artistSongs(a.id, page), a);
-      if (unlocked) render();
-    }) }, 'Choose songs'))));
+  return h('ul', { className: 'rows' }, results.artists.map(a => {
+    const n = state.tracks.filter(t => t.artistId === a.id).length;
+    return h('li', { className: 'row' },
+      h('button', { className: 'row-main', onclick: e => openArtist(a, e.currentTarget) }, img(a.thumb, 'round'),
+        h('span', { className: 'names' }, text('b', a.name), h('small', {}, store.hasArtist(a.id) ? `Added · ${songs(n)}` : n ? `${songs(n)} approved` : 'Tap to see songs and albums'))),
+      artistAddButton(a));
+  }));
 }
 
 function pickList() {
-  const open = results.tracks.filter(t => !store.isApproved(t.id));
-  const { picked } = results;
+  const { from } = results;
+  const view = results.pages?.[results.selected] || results;
+  const { picked, album: record } = view;
+  const head = [];
+  if (from) {
+    head.push(h('header', { className: 'bar' }, text('h2', from.name), artistAddButton(from)));
+    if (results.albums.length) head.push(slider(results.albums.map(a => tile(a.thumb, a.title, store.hasAlbum(a.id) ? 'Added' : `${a.by ? `${a.by} · ` : ''}${songs(a.count)}`, a === record, () => chooseAlbum(a)))));
+  }
+  if (record || from) head.push(listHead(record?.title, from && (() => chooseAlbum(null)), record && albumAddButton(from ? { ...record, artistId: from.id } : record)));
+  if (!view.tracks.length) return h('div', {}, head, h('p', { className: 'muted' }, 'No playable songs found. Try a different search or paste a link.'));
+
+  const visible = () => view.query.trim() ? searchTracks(view.tracks, view.query) : view.tracks;
+  const open = () => visible().filter(t => !store.isApproved(t.id));
+  const allPicked = () => open().length > 0 && open().every(t => picked.has(t.id));
   const approveBtn = h('button', { className: 'btn', onclick: () => {
-    if (results.from) state.artists[results.from.id] = results.from.thumb;
-    const n = store.approve(results.tracks.filter(t => picked.has(t.id)));
+    if (from) state.artists[from.id] = from.thumb;
+    const n = store.approve(view.tracks.filter(t => picked.has(t.id)));
     picked.clear(); toast(`${songs(n)} approved`); render();
   } });
-  const sync = () => { approveBtn.textContent = `Approve ${songs(picked.size)}`; approveBtn.disabled = !picked.size; };
-  sync();
-  if (!results.tracks.length) return h('p', { className: 'muted' }, 'No playable songs found. Try a different search or paste a link.');
-  return h('div', {},
-    results.from && text('h2', results.from.name),
-    h('div', { className: 'actions' },
-      h('button', { className: 'btn ghost', disabled: !open.length, onclick: () => {
-        const all = open.every(t => picked.has(t.id));
-        open.forEach(t => all ? picked.delete(t.id) : picked.add(t.id)); render();
-      } }, open.length && open.every(t => picked.has(t.id)) ? 'Clear all' : 'Select all'), approveBtn),
-    h('ul', { className: 'rows' }, results.tracks.map(t => {
-      const done = store.isApproved(t.id);
-      return h('li', { className: 'row' },
-        h('label', { className: 'row-main' },
-          h('input', { type: 'checkbox', checked: done || picked.has(t.id), disabled: done,
-            onchange: e => { e.target.checked ? picked.add(t.id) : picked.delete(t.id); sync(); } }),
-          img(t.thumb), h('span', { className: 'names' }, text('b', t.title), text('small', done ? `${t.artist} · Approved` : t.artist))),
-        iconBtn('play', `Listen to ${t.title}`, () => pl.play([t], 0, { preview: true })),
-        h('span', { className: 'time' }, clock(t.dur)));
-    })),
-    results.next && h('button', { className: 'btn ghost', onclick: e => busy(e.currentTarget, async () => {
-      const current = results, page = await current.more(current.next);
-      const seen = new Set(current.tracks.map(t => t.id));
-      current.tracks.push(...page.tracks.filter(t => !seen.has(t.id))); current.next = page.next;
-      if (unlocked) render();
-    }) }, 'Load more'));
+  // Works on the songs shown, so searching first and then selecting picks only the matches.
+  const allBtn = h('button', { className: 'btn ghost', onclick: () => {
+    const clear = allPicked();
+    open().forEach(t => clear ? picked.delete(t.id) : picked.add(t.id)); update();
+  } });
+  const box = h('div', { className: 'song-scroll', 'data-keep': 'songs' });
+  const sync = () => {
+    approveBtn.textContent = `Approve ${songs(picked.size)}`; approveBtn.disabled = !picked.size;
+    allBtn.textContent = allPicked() ? 'Clear all' : 'Select all'; allBtn.disabled = !open().length;
+  };
+  const pickRow = t => {
+    const done = store.isApproved(t.id);
+    return h('li', { className: 'row' },
+      h('label', { className: 'row-main' },
+        h('input', { type: 'checkbox', checked: done || picked.has(t.id), disabled: done,
+          onchange: e => { e.target.checked ? picked.add(t.id) : picked.delete(t.id); sync(); } }),
+        img(t.thumb), h('span', { className: 'names' }, text('b', t.title), text('small', done ? `${t.artist} · Approved` : t.artist))),
+      iconBtn('play', `Listen to ${t.title}`, () => pl.play([t], 0, { preview: true })),
+      h('span', { className: 'time' }, clock(t.dur)));
+  };
+  const more = view.next && h('button', { className: 'btn ghost', onclick: e => busy(e.currentTarget, async () => {
+    const page = await view.more(view.next);
+    const seen = new Set(view.tracks.map(t => t.id));
+    view.tracks.push(...page.tracks.filter(t => !seen.has(t.id))); view.next = page.next;
+    if (unlocked) render();
+  }) }, 'Load more');
+  const update = () => {
+    const list = visible();
+    box.replaceChildren(...[list.length ? h('ul', { className: 'rows' }, list.map(pickRow)) : noMatch(), more].filter(Boolean));
+    sync();
+  };
+  update();
+  return h('div', {}, head, filterBox(view.query, e => { view.query = e.target.value; update(); }),
+    h('div', { className: 'actions' }, allBtn, approveBtn), box);
 }
 
 function approvedTab() {
   const remove = ids => { store.unapprove(ids); pl.dropFromQueue(ids); render(); };
   const list = store.artists();
   if (!list.length) return [h('p', { className: 'muted' }, 'Nothing approved yet. Add songs from the first tab.')];
-  return list.map(a => h('details', {}, h('summary', {}, text('b', a.name), ` · ${songs(a.tracks.length)}`),
+  const records = store.albums();
+  return [records.length && h('h2', {}, 'Albums'), ...records.map(a => h('div', { className: 'row' }, img(a.thumb),
+    h('span', { className: 'names' }, text('b', a.title), text('small', `${a.artist} · ${songs(a.tracks.length)}`)),
+    h('button', { className: 'btn ghost danger', onclick: () => {
+      if (confirm(`Remove ${a.title} and its ${songs(a.tracks.length)}?`)) remove(a.trackIds);
+    } }, 'Remove'))), h('h2', {}, 'Artists'), ...list.map(a => h('details', {}, h('summary', {}, text('b', a.name), ` · ${songs(a.tracks.length)}`),
+    h('button', { className: 'btn ghost', onclick: e => findAlbumsFor(a, e.currentTarget) }, 'Find albums'), ' ',
     h('button', { className: 'btn ghost danger', onclick: () => {
       if (confirm(`Remove all songs by ${a.name}?`)) remove(a.tracks.map(t => t.id));
     } }, 'Remove artist'),
     h('ul', { className: 'rows' }, a.tracks.map(t => h('li', { className: 'row' },
       img(t.thumb), h('span', { className: 'names' }, text('b', t.title)),
-      h('button', { className: 'btn ghost danger', onclick: () => remove([t.id]) }, 'Remove'))))));
+      h('button', { className: 'btn ghost danger', onclick: () => remove([t.id]) }, 'Remove'))))))];
 }
 
 function settingsTab() {
@@ -286,7 +440,7 @@ function settingsTab() {
 }
 
 /* ---------- navigation ---------- */
-const routes = { home, search, library, artist, parent };
+const routes = { home, search, library, artist, album, parent };
 let shown = '';
 function render() {
   const [name = 'home', arg] = location.hash.replace(/^#\//, '').split('/');
@@ -294,9 +448,14 @@ function render() {
   if (page !== 'parent' && unlocked) lock();
   const focusId = location.hash;
   const top = shown === focusId ? scrollY : 0;
+  const kept = shown === focusId ? [...document.querySelectorAll('[data-keep]')].map(el => [el.dataset.keep, el.scrollLeft, el.scrollTop]) : [];
   $('#view').replaceChildren(...routes[page](arg).filter(Boolean));
-  $('#nav').replaceChildren(h('strong', {}, 'KidTunes'), ...[['home', 'Home'], ['search', 'Search'], ['library', 'Library'], ['parent', 'Parents']].map(([k, label]) =>
-    h('a', { href: `#/${k}`, 'aria-current': k === page ? 'page' : null }, icon(k === 'parent' ? 'lock' : k), h('span', {}, label))));
+  for (const [name, left, down] of kept) {
+    const el = document.querySelector(`[data-keep="${name}"]`);
+    if (el) { el.scrollLeft = left; el.scrollTop = down; }
+  }
+  $('#nav').replaceChildren(h('strong', {}, 'KidTunes'), ...[['home', 'Home'], ['search', 'Search'], ['library', 'Liked'], ['parent', 'Parents']].map(([k, label]) =>
+    h('a', { href: `#/${k}`, 'aria-current': k === page ? 'page' : null }, icon({ parent: 'lock', library: 'heart' }[k] || k), h('span', {}, label))));
   scrollTo(0, top); shown = focusId;
   markPlaying();
 }

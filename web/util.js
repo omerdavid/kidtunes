@@ -23,6 +23,17 @@ export function clock(sec) {
   return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
 }
 
+// "Adele", "AdeleVEVO" and "adele " are one artist.
+export const artistKey = name => name.toLowerCase().replace(/\s+/g, '').replace(/(.)vevo$/, '$1');
+
+// YouTube's own "Name - Topic" channels are often named in one language while the artist's
+// channel uses two ("ישי ריבו Ishay Ribo"), so every word of the topic name must be in the artist name.
+export function isTopicOf(topicName, artistName) {
+  const words = s => s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const have = new Set(words(artistName)), need = words(topicName);
+  return need.length > 0 && need.every(w => have.has(w));
+}
+
 const fold = s => s.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();
 
 // Searches only the list it is given. Every typed word must appear in the title or artist.

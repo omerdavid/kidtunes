@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseLink, parseDuration, clock, searchTracks } from '../web/util.js';
+import { artistKey, isTopicOf, parseLink, parseDuration, clock, searchTracks } from '../web/util.js';
 
 test('parseLink', () => {
   const v = { video: 'dQw4w9WgXcQ' };
@@ -22,4 +22,13 @@ test('search covers only the given list, any language', () => {
   assert.equal(searchTracks(list, 'יונתן').length, 1);
   assert.equal(searchTracks(list, 'other').length, 0);
   assert.equal(searchTracks(list, ' ').length, 0);
+});
+test('artist channels with the same name are one artist', () => {
+  assert.equal(artistKey('AdeleVEVO'), artistKey('Adele '));
+  assert.notEqual(artistKey('Adele'), artistKey('Adel'));
+});
+test('topic channels match a two-language artist name', () => {
+  assert.ok(isTopicOf('Ishay Ribo', 'ישי ריבו Ishay Ribo'));
+  assert.ok(!isTopicOf('Ishay Levi', 'ישי ריבו Ishay Ribo'));
+  assert.ok(!isTopicOf('Band Covers', 'Band'));
 });

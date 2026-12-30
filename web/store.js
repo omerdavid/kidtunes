@@ -1,6 +1,7 @@
 // Everything lives on this device. Kids' screens read only `tracks` from here.
+import { artistKey } from './util.js';
 const KEY = 'kidtunes.v1';
-const empty = () => ({ tracks: [], artists: {}, liked: [], recent: [], apiKey: '', pin: null });
+const empty = () => ({ tracks: [], albums: [], artists: {}, whole: [], liked: [], recent: [], apiKey: '', pin: null });
 
 export const state = load();
 
@@ -22,9 +23,39 @@ export function unapprove(ids) {
   const gone = new Set(ids);
   state.tracks = state.tracks.filter(t => !gone.has(t.id));
   state.liked = state.liked.filter(id => !gone.has(id));
+  state.albums = state.albums
+    .map(a => ({ ...a, trackIds: a.trackIds.filter(id => !gone.has(id)) }))
+    .filter(a => a.trackIds.length);
   state.recent = state.recent.filter(id => !gone.has(id));
   save();
 }
+// Approves an album's songs and remembers which songs belong to it. Returns how many were new.
+export function approveAlbum(album, tracks) {
+  const added = approve(tracks);
+  const names = new Set(tracks.map(t => t.artist));
+  state.albums = state.albums.filter(a => a.id !== album.id);
+  state.albums.push({
+    id: String(album.id), title: String(album.title), thumb: String(album.thumb || tracks[0].thumb), artistId: String(album.artistId || ''),
+    artist: names.size === 1 ? tracks[0].artist : 'Various artists', trackIds: tracks.map(t => t.id)
+  });
+  save();
+  return added;
+}
+export const albums = () => state.albums.map(a => ({ ...a, tracks: byIds(a.trackIds) }))
+  .sort((a, b) => a.title.localeCompare(b.title));
+// Artists added as a whole, as opposed to a few chosen songs.
+export const hasArtist = id => state.whole.includes(id) && state.tracks.some(t => t.artistId === id);
+export function markArtist(id) {
+  if (!state.whole.includes(id)) state.whole.push(id);
+  save();
+}
+
+// The albums shown on an artist's page.
+export function albumsOf(artist) {
+  const ids = new Set(artist.tracks.map(t => t.id)), channels = new Set(artist.tracks.map(t => t.artistId));
+  return albums().filter(a => channels.has(a.artistId) || a.trackIds.some(id => ids.has(id)));
+}
+export const hasAlbum = id => state.albums.some(a => a.id === id);
 export function toggleLike(id) {
   state.liked = state.liked.includes(id) ? state.liked.filter(x => x !== id) : [id, ...state.liked];
   save();
@@ -35,15 +66,18 @@ export function addRecent(id) {
 }
 export const byIds = ids => ids.map(id => state.tracks.find(t => t.id === id)).filter(Boolean);
 
+// Grouped by name, because YouTube often has several channels for one artist.
 export function artists() {
   const map = new Map();
   for (const t of state.tracks) {
-    if (!map.has(t.artistId)) {
-      map.set(t.artistId, { id: t.artistId, name: t.artist, thumb: state.artists[t.artistId] || t.thumb, tracks: [] });
-    }
-    map.get(t.artistId).tracks.push(t);
+    const name = artistKey(t.artist);
+    if (!map.has(name)) map.set(name, { id: t.artistId, name: t.artist, thumb: '', tracks: [] });
+    const a = map.get(name);
+    a.thumb ||= state.artists[t.artistId] || '';
+    a.tracks.push(t);
   }
-  return [...map.values()].sort((a, b) => a.name.localeCompare(b.name));
+  return [...map.values()].map(a => ({ ...a, thumb: a.thumb || a.tracks[0].thumb }))
+    .sort((a, b) => a.name.localeCompare(b.name));
 }
 
 const cleanTrack = t => ({
@@ -52,14 +86,19 @@ const cleanTrack = t => ({
 });
 
 export function exportList() {
-  return JSON.stringify({ app: 'kidtunes', tracks: state.tracks, artists: state.artists }, null, 2);
+  return JSON.stringify({ app: 'kidtunes', tracks: state.tracks, albums: state.albums, artists: state.artists }, null, 2);
 }
 export function importList(text) {
   const data = JSON.parse(text);
   if (data?.app !== 'kidtunes' || !Array.isArray(data.tracks)) throw new Error('This is not a KidTunes list.');
   const ok = data.tracks.filter(t => t && /^[\w-]{11}$/.test(t.id) && t.title && t.artist && t.artistId);
   Object.assign(state.artists, data.artists);
-  return approve(ok);
+  const added = approve(ok);
+  for (const a of Array.isArray(data.albums) ? data.albums : []) {
+    const tracks = byIds(Array.isArray(a?.trackIds) ? a.trackIds : []);
+    if (a?.id && a.title && tracks.length) approveAlbum(a, tracks);
+  }
+  return added;
 }
 
 async function hash(pin, salt) {
