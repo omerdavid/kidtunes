@@ -223,8 +223,8 @@ async function busy(button, job) {
 }
 
 function addTab() {
-  if (!state.apiKey) {
-    return [emptyNote('Connect YouTube first', 'Searching YouTube needs a free API key.',
+  if (!state.accessCode) {
+    return [emptyNote('Enter your access code first', 'You need a KidTunes access code to search for music.',
       h('button', { className: 'btn', onclick: () => { tab = 'settings'; render(); } }, 'Open Settings'))];
   }
   const go = h('button', { className: 'btn' }, 'Search');
@@ -412,7 +412,7 @@ function approvedTab() {
 }
 
 function settingsTab() {
-  const key = h('input', { type: 'password', autocomplete: 'off', value: state.apiKey, placeholder: 'AIza…', 'aria-label': 'YouTube API key' });
+  const key = h('input', { type: 'password', autocomplete: 'off', value: state.accessCode, placeholder: 'XXXX-XXXX-XXXX-XXXX-XXXX', 'aria-label': 'Access code' });
   const pin = h('input', { type: 'password', inputMode: 'numeric', autocomplete: 'off', placeholder: 'New PIN', 'aria-label': 'New PIN', maxLength: 12 });
   const file = h('input', { type: 'file', accept: '.json,application/json', hidden: true, onchange: async () => {
     try { toast(`${songs(store.importList(await file.files[0].text()))} added`); render(); }
@@ -420,10 +420,16 @@ function settingsTab() {
   } });
   const paste = h('textarea', { rows: 3, placeholder: 'Or paste a copied list here', 'aria-label': 'Paste a list' });
   return [
-    h('form', { className: 'setting', onsubmit: e => { e.preventDefault(); state.apiKey = key.value.trim(); store.save(); toast('API key saved'); render(); } },
-      h('h2', {}, 'YouTube API key'), h('p', { className: 'muted' }, 'Stored only on this device.'), key, h('button', { className: 'btn' }, 'Save key')),
+    h('form', { className: 'setting', onsubmit: e => {
+      e.preventDefault();
+      busy(e.submitter, async () => {
+        const code = key.value.trim(), name = await yt.checkCode(code);
+        state.accessCode = code; store.save(); toast(`Connected: ${name}`); if (unlocked) render();
+      });
+    } },
+      h('h2', {}, 'Access code'), h('p', { className: 'muted' }, 'You get it from the person who runs KidTunes. It lets parents search for music.'), key, h('button', { className: 'btn' }, 'Save code')),
     h('div', { className: 'setting' }, h('h2', {}, 'Move the list to another device'),
-      h('p', { className: 'muted' }, 'Each device keeps its own list. Copy it here and paste it there. The PIN and API key are not included.'),
+      h('p', { className: 'muted' }, 'Each device keeps its own list. Copy it here and paste it there. The PIN and access code are not included.'),
       h('div', { className: 'actions' },
         h('button', { className: 'btn ghost', onclick: () => navigator.clipboard.writeText(store.exportList()).then(() => toast('List copied'), () => toast('Copying was blocked')) }, 'Copy list'),
         h('button', { className: 'btn ghost', onclick: () => { picking = true; file.click(); } }, 'Import file'), file),

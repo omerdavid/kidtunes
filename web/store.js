@@ -1,15 +1,20 @@
 // Everything lives on this device. Kids' screens read only `tracks` from here.
 import { artistKey } from './util.js';
 const KEY = 'kidtunes.v1';
-const empty = () => ({ tracks: [], albums: [], artists: {}, whole: [], liked: [], recent: [], apiKey: '', pin: null });
+const empty = () => ({ tracks: [], albums: [], artists: {}, whole: [], liked: [], recent: [], accessCode: '', pin: null });
 
 export const state = load();
 
 function load() {
-  try { return { ...empty(), ...JSON.parse(localStorage.getItem(KEY)) }; }
+  try {
+    // Older versions kept a YouTube API key here. The server holds it now, so it is dropped.
+    const { apiKey, ...saved } = JSON.parse(localStorage.getItem(KEY)) || {};
+    return { ...empty(), ...saved };
+  }
   catch { return empty(); }
 }
 export function save() { localStorage.setItem(KEY, JSON.stringify(state)); }
+save();
 
 export const isApproved = id => state.tracks.some(t => t.id === id);
 

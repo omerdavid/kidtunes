@@ -10,5 +10,6 @@ One codebase (`web/`) serves both the web page and the Android app.
 Reinstalling: each APK build is signed with a new debug key, so uninstall the old app before
 installing a new APK. Copy the list first (Parents > Settings), because uninstalling erases it.
 
-The approved list, PIN and YouTube API key are stored only on the device, never in this repo.
+The approved list, PIN and access code are stored only on the device. The YouTube API key and the
+families' code hashes are in Google Secret Manager, read by `server/` on Cloud Run. Never commit them.
 Songs play in YouTube's official embedded player, which must stay visible while playing.

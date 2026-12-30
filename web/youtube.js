@@ -1,19 +1,21 @@
-// YouTube Data API. Only the parent area calls this file.
+// YouTube search through the KidTunes server. Only the parent area calls this file.
+import { SERVER } from './config.js';
 import { state } from './store.js';
 import { artistKey, isTopicOf, parseDuration, parseLink } from './util.js';
 
-async function api(path, params) {
-  if (!state.apiKey) throw new Error('Add your YouTube API key in Settings first.');
-  const query = new URLSearchParams({ ...params, key: state.apiKey });
-  const res = await fetch(`https://www.googleapis.com/youtube/v3/${path}?${query}`);
+async function request(path, code = state.accessCode) {
+  if (!SERVER) throw new Error('The KidTunes server is not set up yet.');
+  if (!code) throw new Error('Enter your access code in Settings first.');
+  let res;
+  try { res = await fetch(SERVER + path, { headers: { authorization: `Bearer ${code}` } }); }
+  catch { throw new Error('Cannot reach the KidTunes server. Check the internet connection and your content filter.'); }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    const reason = data.error?.errors?.[0]?.reason || '';
-    if (/quota|rateLimit/i.test(reason)) throw new Error('Today\'s free YouTube search limit is used up. Try again tomorrow.');
-    throw new Error(`YouTube said: ${data.error?.message?.replace(/<[^>]+>/g, '') || res.status}`);
-  }
+  if (!res.ok) throw new Error(data.error?.message || `The server answered ${res.status}.`);
   return data;
 }
+const api = (path, params) => request(`/youtube/${path}?${new URLSearchParams(params)}`);
+// Returns the family name, or fails when the code is not valid.
+export const checkCode = async code => (await request('/me', code)).name;
 
 const artistName = s => s.replace(/ - Topic$/, '');
 const thumbOf = t => (t?.medium || t?.high || t?.default)?.url || '';
