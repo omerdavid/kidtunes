@@ -80,13 +80,24 @@ save();
 
 export const mine = new MusicList(state, save);
 export const main = new MusicList(emptyList(), () => {});
+// Only the manager adds to the main list. The same music is approved on the manager's own device,
+// so there is no need to approve it twice.
+for (const name of ['add', 'addAlbum', 'setPicture', 'markArtist']) {
+  main[name] = (...args) => { mine[name](...args); return MusicList.prototype[name].apply(main, args); };
+}
+// For a manager's device that has no music yet: approve the whole main list.
+export function approveAllOfMain() {
+  const { tracks, albums, artists, whole } = structuredClone(main.data);
+  Object.assign(state, { tracks, albums, artists, whole });
+  save();
+}
 
 // Songs the manager took off the main list are set aside, and come back if the manager adds them again.
 // Returns the ids that were set aside now.
 export function followMain() {
   const allowed = new Set(main.tracks.map(t => t.id)), gone = state.tracks.filter(t => !allowed.has(t.id));
-  const back = state.parked.filter(t => allowed.has(t.id));
-  if (gone.length || back.length) {
+  const have = new Set(state.tracks.map(t => t.id)), back = state.parked.filter(t => allowed.has(t.id) && !have.has(t.id));
+  if (gone.length || state.parked.some(t => allowed.has(t.id))) {
     state.tracks = [...state.tracks.filter(t => allowed.has(t.id)), ...back];
     state.parked = [...state.parked.filter(t => !allowed.has(t.id)), ...gone];
     save();

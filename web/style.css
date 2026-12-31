@@ -86,3 +86,6 @@ details { border-bottom:1px solid var(--hover); padding:6px 0; } summary { curso
 /* The list fills the space between the search bar and the player, and scrolls by itself. */
 .song-scroll { overflow-y:auto; margin-top:8px; min-height:200px; max-height:max(260px,calc(100dvh - var(--nav) - var(--dock) - 110px)); scrollbar-width:thin; }
 .bar .actions { margin:0; flex-wrap:nowrap; } .arrows { display:flex; } .arrows .icon { color:var(--text); }
+.google { min-height:44px; color-scheme:light; }
+.install main { max-width:480px; margin:0 auto; padding:40px 24px; text-align:center; } .install img { border-radius:22px; } .install h1 { margin:12px 0 0; } .install .btn { min-height:56px; padding:12px 32px; font-size:18px; margin:12px 0; }
+.install ol { text-align:start; line-height:1.6; padding-inline-start:22px; } .install p a { text-decoration:underline; }

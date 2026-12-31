@@ -2,15 +2,18 @@
 import { SERVER } from './config.js';
 import { main } from './store.js';
 
+// Google's sign-in token. It works for one hour and is kept only until this browser tab is closed.
 const CODE = 'kidtunes.manager';
-// Kept only until this browser tab is closed.
 export const managerCode = () => sessionStorage.getItem(CODE);
+let expired = () => {};
+export const onExpired = fn => { expired = fn; };
 
 export async function call(path, { code, ...options } = {}) {
   let res;
   try { res = await fetch(SERVER + path, { ...options, headers: { ...options.headers, ...(code && { authorization: `Bearer ${code}` }) } }); }
   catch { throw new Error('Cannot reach the KidTunes server. Check the internet connection and your content filter.'); }
   const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && code) { signOut(); expired(); }
   if (!res.ok) throw new Error(data.error?.message || `The server answered ${res.status}.`);
   return data;
 }
@@ -28,6 +31,11 @@ export const onSaving = fn => { report = fn; };
 export const unsaved = () => pending > 0;
 
 export async function signIn(code) {
+  if (pending) { // Signed in again in the middle of work: keep the changes and save them now.
+    await call('/manage', { code });
+    sessionStorage.setItem(CODE, code);
+    return main.save();
+  }
   const data = await call('/manage', { code });
   sessionStorage.setItem(CODE, code);
   main.data = data.list; version = data.version; mainLoaded = true;

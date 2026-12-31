@@ -2,8 +2,6 @@
 # Run in Google Cloud Shell once, to prepare Google and let GitHub deploy. Safe to repeat.
 # It does not deploy: .github/workflows/server.yml does.
 #   bash server/manage.sh
-# To replace a lost manager code, then run the Server workflow on GitHub:
-#   bash server/manage.sh new-code
 set -euo pipefail
 cd "$(dirname "$0")"
 PROJECT=${PROJECT:-kidtunes-519312}
@@ -18,13 +16,6 @@ export CLOUDSDK_CORE_PROJECT=$PROJECT CLOUDSDK_CORE_DISABLE_PROMPTS=1
 say() { printf '\n== %s\n' "$*"; }
 retry() { local i; for i in 1 2 3 4 5 6; do "$@" && return; sleep 5; done; return 1; }
 has_secret() { gcloud secrets describe "$1" >/dev/null 2>&1; }
-make_code() { # Only the hash is stored.
-  local both; both=$(node -e 'import("./app.js").then(m => { const c = m.newCode(); console.log(c + " " + m.hashCode(c)); })')
-  CODE=${both% *}
-  has_secret manager-hash || gcloud secrets create manager-hash >/dev/null
-  printf '%s' "${both#* }" | gcloud secrets versions add manager-hash --data-file=- >/dev/null
-}
-
 # Lets GitHub deploy without any stored key: Google accepts only this repo's main branch.
 trust_github() {
   say "Letting GitHub deploy the server from now on (no key is created)"
@@ -71,8 +62,11 @@ setup() {
     [ -n "$value" ] || { echo "Could not create the YouTube key."; exit 1; }
     printf '%s' "$value" | gcloud secrets create youtube-api-key --data-file=-
   fi
-  if [ "${1:-}" = new-code ] || ! has_secret manager-hash; then make_code; fi
-  for secret in youtube-api-key manager-hash; do
+  if ! has_secret manager-email; then
+    local email; read -rp "Google email of the manager: " email
+    printf '%s' "$email" | gcloud secrets create manager-email --data-file=-
+  fi
+  for secret in youtube-api-key manager-email; do
     retry gcloud secrets add-iam-policy-binding "$secret" --member="serviceAccount:$SERVER_SA" \
       --role=roles/secretmanager.secretAccessor >/dev/null
   done
@@ -84,10 +78,6 @@ setup() {
     --role=roles/storage.objectUser >/dev/null
 
   trust_github
-  if [ -n "${CODE:-}" ]; then
-    say "Your manager code. Save it now, it cannot be shown again. Never share it:"
-    echo "$CODE"
-  fi
 }
 
-setup "$@"
+setup

@@ -1,6 +1,5 @@
 // Everyone can read the main list. Only the manager can change it or search YouTube.
 import http from 'node:http';
-import { createHash, randomInt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import { gzip } from 'node:zlib';
 
@@ -12,13 +11,6 @@ const ALLOWED = {
 };
 const DAY = 24 * 60 * 60 * 1000, MAX_BODY = 8 * 1024 * 1024;
 const EMPTY = { tracks: [], albums: [], artists: {}, whole: [] };
-
-export const hashCode = code => createHash('sha256').update(code.toUpperCase().replace(/[^A-Z0-9]/g, '')).digest('hex');
-export function newCode() {
-  const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  const group = () => Array.from({ length: 4 }, () => letters[randomInt(letters.length)]).join('');
-  return Array.from({ length: 5 }, group).join('-');
-}
 
 class Refusal extends Error { constructor(status, message) { super(message); this.status = status; } }
 
@@ -49,7 +41,7 @@ async function readBody(req) {
   try { return JSON.parse(Buffer.concat(parts).toString()); } catch { throw new Refusal(400, 'This list is not valid.'); }
 }
 
-export function createServer({ key, managerHash, origins, storage, fetchImpl = fetch, now = Date.now }) {
+export function createServer({ key, checkManager, origins, storage, fetchImpl = fetch, now = Date.now }) {
   const cache = new Map();
   let main = null, mainUntil = 0;
 
@@ -63,9 +55,10 @@ export function createServer({ key, managerHash, origins, storage, fetchImpl = f
     return main;
   }
 
-  function onlyManager(req) {
-    const code = /^Bearer (.{1,100})$/.exec(req.headers.authorization || '')?.[1] || '';
-    if (!timingSafeEqual(Buffer.from(hashCode(code)), Buffer.from(managerHash))) throw new Refusal(401, 'This manager code is not right.');
+  async function onlyManager(req) {
+    const answer = await checkManager(/^Bearer (.{1,4000})$/.exec(req.headers.authorization || '')?.[1]);
+    if (answer === 'stranger') throw new Refusal(403, 'This Google account does not manage KidTunes.');
+    if (answer !== 'ok') throw new Refusal(401, 'Sign in again to continue.');
   }
 
   async function youtube(path, params) {
@@ -108,7 +101,7 @@ export function createServer({ key, managerHash, origins, storage, fetchImpl = f
         const { text, zipped } = await loadMain();
         return /\bgzip\b/.test(req.headers['accept-encoding']) ? send(200, zipped, { 'content-encoding': 'gzip' }) : send(200, text);
       }
-      onlyManager(req);
+      await onlyManager(req);
       if (call === 'GET /manage') {
         mainUntil = 0; // the manager always starts from the newest list
         const { text, version } = await loadMain();

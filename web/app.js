@@ -1,5 +1,6 @@
 import * as store from './store.js';
 import * as server from './server.js';
+import { googleButton } from './google.js';
 import * as youtube from './youtube.js';
 import * as catalog from './catalog.js';
 import * as pl from './player.js';
@@ -195,7 +196,7 @@ function lock() {
 
 function pinScreen() {
   const isNew = !state.pin;
-  const email = isNew && h('input', { type: 'email', autocomplete: 'email', placeholder: 'Your email', 'aria-label': 'Your email', required: true });
+  const email = isNew && h('input', { type: 'email', autocomplete: 'email', placeholder: 'Your email (optional)', 'aria-label': 'Your email' });
   const input = h('input', { type: 'password', inputMode: 'numeric', autocomplete: 'off', placeholder: 'PIN', 'aria-label': 'PIN', maxLength: 12 });
   const again = isNew && h('input', { type: 'password', inputMode: 'numeric', autocomplete: 'off', placeholder: 'PIN again', 'aria-label': 'PIN again', maxLength: 12 });
   const error = h('p', { className: 'error', role: 'alert' });
@@ -213,7 +214,7 @@ function pinScreen() {
   };
   return [h('form', { className: 'pin', onsubmit: submit }, icon('lock'),
     h('h1', {}, isNew ? 'Choose a parent PIN' : 'Parents only'),
-    h('p', { className: 'muted' }, isNew ? 'One PIN for this device. You need it to add or remove music, so keep it secret from the kids. Your email and PIN are stored protected, only on this device.' : 'Enter your PIN to manage the music.'),
+    h('p', { className: 'muted' }, isNew ? 'One PIN for this device. You need it to add or remove music, so keep it secret from the kids. It is stored protected, only on this device.' : 'Enter your PIN to manage the music.'),
     email, input, again, error, h('button', { className: 'btn' }, isNew ? 'Save PIN' : 'Unlock'))];
 }
 
@@ -230,7 +231,7 @@ function parent() {
   ];
 }
 
-// Reached only by its address (#/manage). Without the code it shows nothing, and the server refuses every change.
+// Reached only by its address (#/manage). The server refuses everyone except the manager's Google account.
 let opened = false;
 function manage() {
   if (!opened) return managerSignIn();
@@ -262,19 +263,22 @@ server.onSaving((note, failed) => {
 });
 window.addEventListener('beforeunload', e => { if (server.unsaved()) e.preventDefault(); });
 
+// The sign-in lasts an hour. When it ends, unsaved changes stay in this window until the next sign-in.
+server.onExpired(() => { opened = false; if (location.hash === '#/manage') setTimeout(render); });
+
 function managerSignIn() {
-  const code = h('input', { type: 'password', name: 'password', autocomplete: 'current-password', placeholder: 'Manager code', 'aria-label': 'Manager code' });
-  const error = h('p', { className: 'error', role: 'alert' });
-  const enter = async value => { await server.signIn(value); opened = true; store.followMain(); render(); };
-  const saved = server.managerCode();
-  if (saved) enter(saved).catch(e => { server.signOut(); error.textContent = e.message; });
-  return [h('form', { className: 'pin', onsubmit: e => {
-    e.preventDefault(); error.textContent = '';
-    enter(code.value.trim()).catch(err => { error.textContent = err.message; });
-  } }, icon('lock'), h('h1', {}, 'Manager'), h('p', { className: 'muted' }, 'Enter the manager code to edit the main list.'),
-    // Lets the browser offer to remember the code.
-    h('input', { type: 'text', name: 'username', autocomplete: 'username', value: 'KidTunes manager', hidden: true }),
-    code, error, h('button', { className: 'btn' }, 'Open'))];
+  const place = h('div', { className: 'google' }), error = h('p', { className: 'error', role: 'alert' });
+  const enter = token => server.signIn(token)
+    .then(() => {
+      opened = true; store.followMain();
+      if (!mine.tracks.length && main.tracks.length) { store.approveAllOfMain(); toast('Your music is now on this device'); }
+      render();
+    })
+    .catch(e => { server.signOut(); error.textContent = e.message; });
+  if (server.managerCode()) enter(server.managerCode());
+  googleButton(place, enter).catch(e => { error.textContent = e.message; });
+  return [h('div', { className: 'pin' }, icon('lock'), h('h1', {}, 'Manager'),
+    h('p', { className: 'muted' }, server.unsaved() ? 'Your sign-in ended. Sign in again to save your last changes.' : 'Sign in to edit the main list.'), place, error)];
 }
 
 async function busy(button, job) {

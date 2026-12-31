@@ -13,6 +13,7 @@ env:
   PROJECT: kidtunes-519312
   PROJECT_NUMBER: '401352184223'
   REGION: me-west1
+  GOOGLE_CLIENT_ID: 401352184223-4t9pgbpmc9p64uaj5vtsetrj5gj0b7ch.apps.googleusercontent.com # public, also in web/config.js
 jobs:
   deploy:
     runs-on: ubuntu-latest
@@ -33,8 +34,8 @@ jobs:
             --service-account "kidtunes-server@$PROJECT.iam.gserviceaccount.com" \
             --build-service-account "projects/$PROJECT/serviceAccounts/kidtunes-builder@$PROJECT.iam.gserviceaccount.com" \
             --max-instances 1 --memory 256Mi \
-            --set-env-vars "^@^ALLOWED_ORIGINS=https://omerdavid.github.io,http://localhost:5173@BUCKET=$PROJECT-main-list" \
-            --set-secrets "YOUTUBE_API_KEY=youtube-api-key:latest,MANAGER_HASH=manager-hash:latest"
+            --set-env-vars "^@^ALLOWED_ORIGINS=https://omerdavid.github.io,http://localhost:5173@BUCKET=$PROJECT-main-list@GOOGLE_CLIENT_ID=$GOOGLE_CLIENT_ID" \
+            --set-secrets "YOUTUBE_API_KEY=youtube-api-key:latest,MANAGER_EMAIL=manager-email:latest"
       - name: Check that it answers
         run: |
           url=$(gcloud run services describe kidtunes --project "$PROJECT" --region "$REGION" --format='value(status.url)')

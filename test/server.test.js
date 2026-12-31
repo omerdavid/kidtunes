@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cleanList, createServer, hashCode, newCode } from '../server/app.js';
+import { generateKeyPairSync, sign } from 'node:crypto';
+import { cleanList, createServer } from '../server/app.js';
+import { managerCheck } from '../server/google.js';
 
 const song = (id, extra) => ({ id: id.padEnd(11, '_'), title: 'T', artist: 'A', artistId: 'UC1', thumb: 'https://i.ytimg.com/x.jpg', dur: 5, ...extra });
 export function memory() {
@@ -11,9 +13,9 @@ export function memory() {
   };
 }
 async function setup(t, reply = () => Response.json({ items: [] })) {
-  const calls = [], code = newCode();
+  const calls = [], code = 'GOOD';
   const srv = createServer({
-    key: 'SECRETKEY', managerHash: hashCode(code), origins: ['https://app.example'], storage: memory(),
+    key: 'SECRETKEY', checkManager: async token => (token === code ? 'ok' : token === 'OTHER' ? 'stranger' : 'signin'), origins: ['https://app.example'], storage: memory(),
     fetchImpl: async (url, opts) => { calls.push({ url: String(url), opts }); return reply(); }
   });
   await new Promise(r => srv.listen(0, r));
@@ -26,7 +28,7 @@ async function setup(t, reply = () => Response.json({ items: [] })) {
   return { calls, get, put };
 }
 
-test('without the manager code only the main list can be read', async t => {
+test('without a manager sign-in only the main list can be read', async t => {
   const { get, put, calls } = await setup(t);
   for (const as of ['', 'WRONG']) {
     assert.equal((await get('/list', { as })).status, 200);
@@ -34,6 +36,8 @@ test('without the manager code only the main list can be read', async t => {
     assert.equal((await get('/youtube/search?q=x', { as })).status, 401);
     assert.equal((await put({ tracks: [song('a')], albums: [] }, '0', as || 'x')).status, 401);
   }
+  assert.equal((await get('/manage', { as: 'OTHER' })).status, 403);
+  assert.equal((await put({ tracks: [song('a')], albums: [] }, '0', 'OTHER')).status, 403);
   assert.equal(JSON.parse((await get('/list')).text).tracks.length, 0);
   assert.equal(calls.length, 0);
 });
@@ -73,4 +77,24 @@ test('YouTube errors are explained without leaking details', async t => {
 test('other websites get no access', async t => {
   const { get } = await setup(t);
   assert.equal((await get('/list', { headers: { origin: 'https://evil.example' } })).headers.get('access-control-allow-origin'), null);
+});
+test('only a genuine, current Google sign-in of the manager is accepted', async () => {
+  const google = generateKeyPairSync('rsa', { modulusLength: 2048 }), fake = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  let lookups = 0;
+  const check = managerCheck({
+    clientId: 'APP', email: 'Boss@example.com', now: () => 1e12,
+    fetchImpl: async () => { lookups++; return Response.json({ keys: [{ ...google.publicKey.export({ format: 'jwk' }), kid: 'k1' }] }); }
+  });
+  const enc = o => Buffer.from(JSON.stringify(o)).toString('base64url');
+  const make = (body = {}, head = {}, key = google.privateKey) => {
+    const text = `${enc({ alg: 'RS256', kid: 'k1', ...head })}.${enc({ iss: 'https://accounts.google.com', aud: 'APP', exp: 1e9 + 60, email: 'boss@example.com', email_verified: true, ...body })}`;
+    return `${text}.${sign('RSA-SHA256', Buffer.from(text), key).toString('base64url')}`;
+  };
+  assert.equal(await check(make()), 'ok');
+  assert.equal(await check(make({ email: 'kid@example.com' })), 'stranger');
+  assert.equal(await check(make({ email_verified: false })), 'stranger');
+  const bad = [undefined, '', 'a.b.c', make({ aud: 'OTHER' }), make({ exp: 1e9 - 1 }), make({ exp: undefined }), make({ iss: 'https://evil.example' }),
+    make({}, {}, fake.privateKey), make({}, { alg: 'none' }), make({}, { alg: 'HS256' }), make({}, { kid: 'k2' }), make({ email: 'kid@example.com' }).replace(/\.[^.]+\./, `.${make().split('.')[1]}.`)];
+  for (const token of bad) assert.equal(await check(token), 'signin');
+  assert.equal(lookups, 1);
 });
